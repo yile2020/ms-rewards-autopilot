@@ -153,7 +153,7 @@ win_uninstall() {
 }
 win_status() {
   powershell.exe -NoProfile -Command \
-    "\$t = Get-ScheduledTask -TaskName '$TASK_NAME' -ErrorAction SilentlyContinue; if (-not \$t) { '未注册定时任务' } else { \$i = \$t | Get-ScheduledTaskInfo; '定时任务: ' + \$t.State + '  上次运行: ' + \$i.LastRunTime + '  结果: ' + \$i.LastTaskResult + '  下次运行: ' + \$i.NextRunTime }"
+    "[Console]::OutputEncoding = [Text.Encoding]::UTF8; \$t = Get-ScheduledTask -TaskName '$TASK_NAME' -ErrorAction SilentlyContinue; if (-not \$t) { '未注册定时任务' } else { \$i = \$t | Get-ScheduledTaskInfo; '定时任务: ' + \$t.State + '  上次运行: ' + \$i.LastRunTime + '  结果: ' + \$i.LastTaskResult + '  下次运行: ' + \$i.NextRunTime }"
 }
 
 # ---------------- macOS ----------------
