@@ -93,7 +93,17 @@ export async function runAll(reason = "manual") {
     const tabId = win.tabs[0].id;
     await waitComplete(tabId);
     await sleep(3000);
-    const host = await exec(tabId, () => location.hostname);
+    let host;
+    try {
+      host = await exec(tabId, () => location.hostname);
+    } catch (e) {
+      // Edge 内置把 rewards.bing.com / bing.com 列为不可注入页面，扩展无法在其上运行
+      if (/cannot be scripted/i.test(String(e?.message))) {
+        await chrome.storage.local.set({ settings: { ...cfg, auto: false } });
+        throw new Error("Edge 禁止扩展操作 rewards.bing.com（浏览器内置限制），请在 Chrome 中使用本扩展。已自动关闭\"每天自动运行\"。");
+      }
+      throw e;
+    }
     if (host !== "rewards.bing.com") throw new Error("未登录 Rewards（被跳转到 " + host + "），请先在 Edge 里登录 rewards.bing.com");
     result.start = await exec(tabId, readPoints);
     await log("当前点数:", result.start);

@@ -18,7 +18,7 @@
 ## 目录
 
 ```
-extension/      Edge / Chrome 扩展（推荐）：装好后每天在 Edge 里自动运行
+extension/      Chrome 扩展：装好后每天在 Chrome 里自动运行（Edge 不支持，见下）
   manifest.json
   background.js 调度：定时、开窗口、执行任务、记录日志
   tasks.js      注入 rewards.bing.com 页面执行的函数（扩展和测试共用）
@@ -28,15 +28,17 @@ edge-browse/    在本地 Edge 里"浏览"30 分钟，用于 Edge 瀏覽連續�
 test/           用 ego-browser 在真实页面上测试 tasks.js
 ```
 
-## 安装扩展（Edge）
+## 安装扩展（Chrome）
 
-1. Edge 地址栏打开 `edge://extensions`。
-2. 打开左下角"开发人员模式"。
-3. 点"加载解压缩的扩展"，选择本仓库的 `extension` 文件夹。
-4. 在 Edge 里登录 https://rewards.bing.com（用你的 Rewards 账号）。
+> ⚠️ **Edge 不能用**：Edge 内置把 `rewards.bing.com`、`bing.com`、`account.microsoft.com` 等列为扩展不可注入的页面，运行会报 "The extensions gallery cannot be scripted"。请在 Chrome（或其他 Chromium 浏览器）里使用；在 Edge 中扩展会检测到并自动关闭"每天自动运行"。
+
+1. Chrome 地址栏打开 `chrome://extensions`。
+2. 打开右上角"开发者模式"。
+3. 点"加载已解压的扩展程序"，选择本仓库的 `extension` 文件夹。
+4. 在 Chrome 里登录 https://rewards.bing.com（用你的 Rewards 账号）。
 5. 点工具栏上的扩展图标 →"立即运行"试一次（约 3–5 分钟，会弹出一个不抢焦点的窗口，跑完自动关闭）。
 
-之后只要 Edge 开着，扩展每 30 分钟检查一次：当天还没跑过、且已过设置的起始时间（默认 8 点），就自动跑一遍。图标角标显示今天新增的点数，`!` 表示出错（看弹窗里的日志）。
+之后只要 Chrome 开着，扩展每 30 分钟检查一次：当天还没跑过、且已过设置的起始时间（默认 8 点），就自动跑一遍。图标角标显示今天新增的点数，`!` 表示出错（看弹窗里的日志）。
 
 弹窗里能看到：
 - 上次运行时间、总点数（以及本次新增）、**今天的点数**
