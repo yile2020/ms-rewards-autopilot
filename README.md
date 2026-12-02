@@ -4,6 +4,25 @@
 
 > ⚠️ Microsoft Rewards 的使用条款禁止用自动化方式赚取点数，账号可能被暂停或清空点数。使用风险自负。本项目不包含任何反检测手段。
 
+## 快速开始（Windows，推荐 ego-browser 脚本）
+
+在一台新电脑上：
+
+1. 安装 ego lite，确认 PowerShell 里能运行 `ego-browser skill`。
+2. 打开 ego 浏览器，登录 https://rewards.bing.com （用你的 Rewards 账号）。
+3. 拉代码并注册每天的计划任务：
+
+   ```powershell
+   git clone https://github.com/yile2020/ms-rewards-autopilot.git
+   cd ms-rewards-autopilot
+   powershell -ExecutionPolicy Bypass -File .\ego-script\install-schedule.ps1 -At 09:00
+   Start-ScheduledTask -TaskName 'MS Rewards Autopilot'   # 立即试跑一次
+   ```
+
+4. 看日志：`ego-script\logs\` 下最新的 `.log` 文件。
+
+放在哪个目录都可以，脚本按自身位置定位文件。同一个账号不需要在多台电脑上同时跑，换电脑后可以在旧电脑上用 `install-schedule.ps1 -Uninstall` 删除计划任务。
+
 ## 能做什么
 
 | 任务 | 处理方式 |

@@ -1,6 +1,6 @@
 // Microsoft Rewards 每日任务自动点击（ego-browser 运行）
 // 用法 (PowerShell):
-//   ego-browser nodejs -e "await import('file:///D:/CODE/ms-rewards-autopilot/ego-script/rewards-auto.mjs')"
+//   ego-browser nodejs -e "await import('file:///<仓库路径>/ego-script/rewards-auto.mjs')"   （通常直接运行 run.ps1 即可）
 // 原理：在已登录的 ego-browser 里打开 rewards.bing.com/earn，
 //       把所有带 "+N" 点数、未完成、未锁定的卡片逐个点开（点开即记为完成），再关掉弹出的标签页。
 
