@@ -23,6 +23,44 @@
 
 放在哪个目录都可以，脚本按自身位置定位文件。同一个账号不需要在多台电脑上同时跑，换电脑后可以在旧电脑上用 `install-schedule.ps1 -Uninstall` 删除计划任务。
 
+## 快速开始（macOS）
+
+1. 安装 ego lite 并完成首次引导，确认终端里能运行 `ego-browser skill`（命令通常在 `~/.local/bin`，找不到时先 `export PATH="$HOME/.local/bin:$PATH"`）。
+2. 打开 ego 浏览器，登录 https://rewards.bing.com 。
+3. 拉代码，先手动跑一次：
+
+   ```bash
+   git clone https://github.com/yile2020/ms-rewards-autopilot.git
+   cd ms-rewards-autopilot
+   bash ego-script/run.sh
+   ```
+
+4. 注册每天的定时任务（launchd，只在你登录时运行；睡眠错过时间会在唤醒后补跑）：
+
+   ```bash
+   bash ego-script/install-schedule-mac.sh 09:00
+   launchctl kickstart "gui/$(id -u)/com.ms-rewards-autopilot"   # 立即试跑一次
+   bash ego-script/install-schedule-mac.sh --uninstall            # 删除
+   ```
+
+5. 看日志：`ego-script/logs/` 下最新的 `.log`；launchd 自身的输出在 `launchd.out.log` / `launchd.err.log`。
+
+## 怎么判断跑得好不好
+
+每次运行结束，日志最后会有一段自检，读取页面上的真实进度：
+
+```
+===== 自检 =====
+今天的点数: 300
+✅ 繼續賺取卡片: 已完成 10 个
+✅ Bing 搜尋連續達標: 搜尋: 1/1
+✅ 每日設定連續達標: 活動: 3/3
+➖ Bing 應用程式連續達標: 簽到: 0/1（需手机 App，脚本不处理）
+ℹ️ 任务 十二月流行趨勢探索…: 1/5 工作（后续步骤通常每天解锁一步）
+```
+
+✅ 完成；⚠️ 有未完成项需要看一下；➖ 脚本做不了（手机 App）；ℹ️ 多步任务进度。"Bing 搜尋連續達標"需要当天做过一次 Bing 搜索，脚本不会代为搜索。
+
 ## 能做什么
 
 | 任务 | 处理方式 |
