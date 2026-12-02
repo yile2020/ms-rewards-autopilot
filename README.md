@@ -59,15 +59,25 @@ test/           用 ego-browser 在真实页面上测试 tasks.js
 
 GitHub 上类似项目（如 TheNetsky/Microsoft-Rewards-Script、charlesbel/Microsoft-Rewards-Farmer、QingJ01/Get-Microsoft-Rewards、"Microsoft Automatic Rewards" 插件）的主要功能是自动刷 PC / 手机 Bing 搜索，并配合随机延迟、热搜词库、伪装手机 UA/Cookie 等手段规避风控。本项目**有意不做**这部分：自动生成的搜索会给 Bing 制造虚假的搜索和广告流量，也是最容易被判定封号的行为。搜索积分建议在日常使用 Bing 时自然获得。
 
-## ego-browser 脚本版
+## ego-browser 脚本版（推荐用于 Windows 每日定时）
 
-需要安装 ego lite（`ego-browser` 命令行）并在其中登录 Rewards：
+需要安装 ego lite（`ego-browser` 命令行）并在其中登录 Rewards。
+
+手动运行一次：
 
 ```powershell
 .\ego-script\run.ps1
 ```
 
-日志写入 `ego-script\logs\`。
+**每天自动运行**（Windows 计划任务，每天 9 点 + 每次登录后 10 分钟；关机错过会在开机后补跑）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\ego-script\install-schedule.ps1 -At 09:00
+Start-ScheduledTask -TaskName 'MS Rewards Autopilot'      # 立即试跑一次
+powershell -ExecutionPolicy Bypass -File .\ego-script\install-schedule.ps1 -Uninstall   # 删除
+```
+
+任务只在你登录 Windows 时运行（需要 ego 浏览器窗口），每次跑 3–5 分钟。日志写入 `ego-script\logs\`，保留 30 天。
 
 ## Edge 瀏覽連續達標（每天 30 分钟）
 
