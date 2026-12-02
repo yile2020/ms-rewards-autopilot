@@ -11,6 +11,25 @@ export function readPoints() {
   return null;
 }
 
+/** 读取"今天的點數" */
+export function readTodayPoints() {
+  const label = [...document.querySelectorAll("p")].find((p) => /^(今天的點數|今天的积分|今天的点数|Today's points)$/i.test(p.textContent.trim()));
+  const box = label?.closest("button") || label?.closest("a") || label?.parentElement?.parentElement;
+  const m = box?.innerText.replace(label.textContent, "").match(/\d[\d,]*/);
+  return m ? Number(m[0].replace(/,/g, "")) : null;
+}
+
+/** 读取各連續達標卡片的进度，例如 { title: "每日設定連續達標", progress: "活動: 3/3" } */
+export function readStreaks() {
+  return [...document.querySelectorAll("[role=group] button")]
+    .map((b) => {
+      const lines = b.innerText.split("\n").map((s) => s.trim()).filter(Boolean);
+      const progress = lines.find((l) => /[:：]\s*\d+\s*\/\s*\d+/.test(l));
+      return progress ? { title: lines[0], progress } : null;
+    })
+    .filter(Boolean);
+}
+
 /** 展开"顯示更多" */
 export async function expandMore() {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

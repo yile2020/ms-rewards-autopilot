@@ -1,19 +1,25 @@
 import {
-  readPoints, expandMore, clickNextCard, countDrawers, clickDrawerTask,
+  readPoints, readTodayPoints, readStreaks, expandMore, clickNextCard, countDrawers, clickDrawerTask,
   listQuests, clickNextQuestStep, dashboardChores, pendingSummary,
 } from "./tasks.js";
 
 const EARN = "https://rewards.bing.com/earn";
 const DASHBOARD = "https://rewards.bing.com/dashboard";
-const DWELL_MS = 6000;
-const DEFAULTS = { auto: true, startHour: 8, minimized: false };
+export const DEFAULTS = {
+  auto: true,          // 每天自动运行
+  startHour: 8,        // 不早于几点
+  minimized: false,    // 最小化窗口运行
+  dwellSec: 6,         // 每个任务页停留秒数
+  notify: true,        // 运行结束发系统通知
+  tasks: { cards: true, drawers: true, quests: true, dashboard: true },
+};
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const today = () => new Date().toLocaleDateString("sv"); // YYYY-MM-DD 本地日期
 
 async function settings() {
-  const { settings } = await chrome.storage.local.get("settings");
-  return { ...DEFAULTS, ...settings };
+  const { settings = {} } = await chrome.storage.local.get("settings");
+  return { ...DEFAULTS, ...settings, tasks: { ...DEFAULTS.tasks, ...settings.tasks } };
 }
 
 async function log(...parts) {
@@ -22,6 +28,10 @@ async function log(...parts) {
   const { logs = [] } = await chrome.storage.local.get("logs");
   logs.push(line);
   await chrome.storage.local.set({ logs: logs.slice(-300) });
+}
+
+async function progress(text) {
+  await chrome.storage.local.set({ progress: text });
 }
 
 // ---------- 标签页工具 ----------
@@ -52,18 +62,30 @@ async function closeOtherTabs(windowId, keepTabId) {
 
 // ---------- 主流程 ----------
 let running = false;
+let stopRequested = false;
 
 export async function runAll(reason = "manual") {
   if (running) return { skipped: "already running" };
   running = true;
+  stopRequested = false;
   const keepAlive = setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
   const cfg = await settings();
+  const dwell = Math.max(2, cfg.dwellSec) * 1000;
   let win;
-  const result = { date: today(), reason, clicked: [], start: null, end: null, pending: [], error: null };
+  const result = { date: today(), reason, clicked: [], start: null, end: null, todayPoints: null, streaks: [], pending: [], error: null };
+  const checkStop = () => { if (stopRequested) throw new Error("已手动停止"); };
+  // 点击一项后：停留、关闭弹出的标签页、回到 earn 页重新加载
+  const afterClick = async (tabId, backUrl) => {
+    await sleep(dwell);
+    await closeOtherTabs(win.id, tabId);
+    if (backUrl) await go(tabId, backUrl);
+    checkStop();
+  };
   await chrome.storage.local.set({ status: "running" });
   chrome.action.setBadgeText({ text: "…" });
   try {
     await log(`== 开始运行 (${reason}) ==`);
+    await progress("打开 Rewards 页面");
     win = await chrome.windows.create({
       url: EARN, focused: false,
       ...(cfg.minimized ? { state: "minimized" } : { width: 1280, height: 900 }),
@@ -71,68 +93,80 @@ export async function runAll(reason = "manual") {
     const tabId = win.tabs[0].id;
     await waitComplete(tabId);
     await sleep(3000);
-    const login = await exec(tabId, () => location.hostname);
-    if (login !== "rewards.bing.com") throw new Error("未登录 Rewards（被跳转到 " + login + "），请先在 Edge 里登录 rewards.bing.com");
+    const host = await exec(tabId, () => location.hostname);
+    if (host !== "rewards.bing.com") throw new Error("未登录 Rewards（被跳转到 " + host + "），请先在 Edge 里登录 rewards.bing.com");
     result.start = await exec(tabId, readPoints);
     await log("当前点数:", result.start);
 
     // 1. 普通卡片：每次点击后重新加载（同一次页面加载里只会记录第一次点击）
-    const tried = [];
-    for (let i = 0; i < 40; i++) {
-      await exec(tabId, expandMore);
-      const card = await exec(tabId, clickNextCard, tried);
-      if (!card) break;
-      tried.push(card.key);
-      result.clicked.push(card.text);
-      await log("卡片:", card.text);
-      await sleep(DWELL_MS);
-      await closeOtherTabs(win.id, tabId);
-      await go(tabId, EARN);
+    if (cfg.tasks.cards) {
+      const tried = [];
+      for (let i = 0; i < 40; i++) {
+        await exec(tabId, expandMore);
+        const card = await exec(tabId, clickNextCard, tried);
+        if (!card) break;
+        tried.push(card.key);
+        result.clicked.push(card.text);
+        await progress(`卡片 ${i + 1}：${card.text}`);
+        await log("卡片:", card.text);
+        await afterClick(tabId, EARN);
+      }
     }
 
     // 2. 抽屉面板里的任务（每日設定 等）
-    const drawerTried = [];
-    const drawers = (await exec(tabId, countDrawers)) || 0;
-    for (let d = 0; d < drawers; d++) {
-      for (let k = 0; k < 5; k++) { // 同一个面板里可能有多个任务（每日設定有 3 个）
-        const t = await exec(tabId, clickDrawerTask, { index: d, tried: drawerTried });
-        if (!t) break;
-        drawerTried.push(t.key);
-        result.clicked.push(t.text);
-        await log(`面板[${t.drawer}]:`, t.text);
-        await sleep(DWELL_MS);
-        await closeOtherTabs(win.id, tabId);
-        await go(tabId, EARN);
+    if (cfg.tasks.drawers) {
+      const drawerTried = [];
+      const drawers = (await exec(tabId, countDrawers)) || 0;
+      for (let d = 0; d < drawers; d++) {
+        for (let k = 0; k < 5; k++) { // 同一个面板里可能有多个任务（每日設定有 3 个）
+          const t = await exec(tabId, clickDrawerTask, { index: d, tried: drawerTried });
+          if (!t) break;
+          drawerTried.push(t.key);
+          result.clicked.push(t.text);
+          await progress(`面板 ${t.drawer}：${t.text}`);
+          await log(`面板[${t.drawer}]:`, t.text);
+          await afterClick(tabId, EARN);
+        }
       }
     }
 
     // 3. 多步任务（每步通常隔天解锁，每天推进一步）
-    const quests = await exec(tabId, listQuests);
-    for (const q of quests || []) {
-      await log("任务:", q.text);
-      const clicked = [];
-      for (let s = 0; s < 8; s++) {
-        await go(tabId, q.url);
-        const step = await exec(tabId, clickNextQuestStep, clicked);
-        if (!step) break;
-        clicked.push(step.key);
-        await log("  步骤:", step.text);
-        await sleep(DWELL_MS);
-        await closeOtherTabs(win.id, tabId);
+    if (cfg.tasks.quests) {
+      await go(tabId, EARN);
+      const quests = (await exec(tabId, listQuests)) || [];
+      for (const q of quests) {
+        await log("任务:", q.text);
+        const clicked = [];
+        for (let s = 0; s < 8; s++) {
+          await go(tabId, q.url);
+          const step = await exec(tabId, clickNextQuestStep, clicked);
+          if (!step) break;
+          clicked.push(step.key);
+          await progress(`任务 ${q.text.slice(0, 20)}：${step.text}`);
+          await log("  步骤:", step.text);
+          await afterClick(tabId, null);
+        }
       }
     }
 
     // 4. 儀表板各区块 + 领取点数
-    await go(tabId, DASHBOARD);
-    const dash = await exec(tabId, dashboardChores);
-    if (dash?.claimed) await log("已领取待领点数:", dash.claimed);
+    if (cfg.tasks.dashboard) {
+      await progress("儀表板 / 领取点数");
+      await go(tabId, DASHBOARD);
+      const dash = await exec(tabId, dashboardChores);
+      if (dash?.claimed) await log("已领取待领点数:", dash.claimed);
+    }
 
     // 5. 汇总
+    await progress("汇总结果");
     await go(tabId, EARN);
     await exec(tabId, expandMore);
     result.end = await exec(tabId, readPoints);
+    result.todayPoints = await exec(tabId, readTodayPoints);
+    result.streaks = (await exec(tabId, readStreaks)) || [];
     result.pending = (await exec(tabId, pendingSummary)) || [];
-    await log(`完成：${result.start} → ${result.end}`, result.pending.length ? `；仍未完成 ${result.pending.length} 项` : "");
+    await log(`完成：${result.start} → ${result.end}，今天共 ${result.todayPoints ?? "?"} 点`,
+      result.pending.length ? `；仍未完成 ${result.pending.length} 项` : "");
   } catch (e) {
     result.error = String(e?.message || e);
     await log("出错:", result.error);
@@ -144,14 +178,25 @@ export async function runAll(reason = "manual") {
     chrome.action.setBadgeText({ text: result.error ? "!" : gained > 0 ? `+${gained}` : "✓" });
     chrome.action.setBadgeBackgroundColor({ color: result.error ? "#c42b1c" : "#0f7b0f" });
     const { failCount = 0 } = await chrome.storage.local.get("failCount");
+    const stopped = result.error === "已手动停止";
     await chrome.storage.local.set({
       status: "idle",
+      progress: "",
       lastResult: result,
-      // 出错时最多当天重试 3 次；成功则标记今天已运行
-      ...(result.error && failCount < 2
+      // 出错时当天最多再重试 2 次；成功（或手动停止）则标记今天已运行
+      ...(result.error && !stopped && failCount < 2
         ? { failCount: failCount + 1 }
         : { lastRunDay: today(), failCount: 0 }),
     });
+    if (cfg.notify) {
+      chrome.notifications.create("run-" + Date.now(), {
+        type: "basic",
+        iconUrl: "icons/icon128.png",
+        title: result.error ? "Rewards 运行出错" : `Rewards 完成 +${gained}`,
+        message: result.error
+          || `点数 ${result.end?.toLocaleString() ?? "?"}，今天共 ${result.todayPoints ?? "?"} 点` + (result.pending.length ? `；${result.pending.length} 项待之后解锁` : ""),
+      });
+    }
   }
   return result;
 }
@@ -166,16 +211,13 @@ async function tick(source) {
   await runAll(source);
 }
 
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.alarms.create("tick", { periodInMinutes: 30, delayInMinutes: 1 });
-});
-chrome.runtime.onStartup.addListener(() => {
-  chrome.alarms.create("tick", { periodInMinutes: 30, delayInMinutes: 1 });
-  tick("startup");
-});
+const ensureAlarm = () => chrome.alarms.create("tick", { periodInMinutes: 30, delayInMinutes: 1 });
+chrome.runtime.onInstalled.addListener(ensureAlarm);
+chrome.runtime.onStartup.addListener(() => { ensureAlarm(); tick("startup"); });
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === "tick") tick("schedule"); });
 
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (msg?.type === "run") { runAll("manual"); reply({ ok: true }); }
+  if (msg?.type === "stop") { stopRequested = true; reply({ ok: true }); }
   if (msg?.type === "clearLog") { chrome.storage.local.set({ logs: [] }).then(() => reply({ ok: true })); return true; }
 });

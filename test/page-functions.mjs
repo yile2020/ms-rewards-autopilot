@@ -15,6 +15,8 @@ const go = async (url) => { await page.goto(url, { timeout: 60000 }); await page
 try {
   await go("https://rewards.bing.com/earn");
   console.log("readPoints:", await page.evaluate(T.readPoints));
+  console.log("readTodayPoints:", await page.evaluate(T.readTodayPoints));
+  console.log("readStreaks:", await page.evaluate(T.readStreaks));
   console.log("expandMore:", await page.evaluate(T.expandMore));
   console.log("clickNextCard:", await page.evaluate(T.clickNextCard, []));
   await go("https://rewards.bing.com/earn");
