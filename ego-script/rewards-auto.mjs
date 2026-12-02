@@ -200,18 +200,48 @@ if (claimable && claimable !== "0") {
   await page.waitForTimeout(3000);
 }
 
-// 刷新并统计
+// ---- 自检：跑完后读取页面上的真实进度，逐项给出 ✅ / ⚠️ ----
 await openEarn();
-const summary = await page.evaluate(() => {
-  const all = [...document.querySelectorAll("a[href], span[data-rac]")].filter((a) => /\+\s*\d+|已完成/.test(a.innerText));
-  const done = all.filter((a) => /已完成/.test(a.innerText)).length;
-  const pending = all
-    .filter((a) => !/已完成|需要.*會員/.test(a.innerText) && /\+\s*\d+/.test(a.innerText))
-    .map((a) => a.innerText.replace(/\s+/g, " ").slice(0, 60));
-  return { done, pending };
+const check = await page.evaluate(() => {
+  const norm = (s) => s.replace(/\s+/g, " ").trim();
+  // 今天的點數
+  const label = [...document.querySelectorAll("p")].find((p) => /^(今天的點數|今天的积分|今天的点数)$/.test(p.textContent.trim()));
+  const todayBox = label?.closest("button") || label?.parentElement?.parentElement;
+  const today = todayBox?.innerText.replace(label.textContent, "").match(/\d[\d,]*/)?.[0] ?? "?";
+  // 連續達標进度，例如 "每日設定連續達標 活動: 3/3"
+  const streaks = [...document.querySelectorAll("[role=group] button")]
+    .map((b) => {
+      const lines = b.innerText.split("\n").map((s) => s.trim()).filter(Boolean);
+      const p = lines.find((l) => /[:：]\s*\d+\s*\/\s*\d+/.test(l));
+      if (!p) return null;
+      const [, a, n] = p.match(/(\d+)\s*\/\s*(\d+)/);
+      return { title: lines[0], progress: p, done: Number(a) >= Number(n) };
+    })
+    .filter(Boolean);
+  // 繼續賺取卡片
+  const cards = [...document.querySelectorAll("#moreactivities a[href], #moreactivities [data-rac][href]")]
+    .map((a) => norm(a.innerText))
+    .filter((t) => /\+\s*\d+|已完成/.test(t) && !/需要.*(會員|会员)/.test(t));
+  const cardsDone = cards.filter((t) => /已完成/.test(t)).length;
+  const cardsLeft = cards.filter((t) => !/已完成/.test(t)).map((t) => t.slice(0, 40));
+  // 多步任务进度
+  const quests = [...document.querySelectorAll("a[href*='/earn/quest/']")]
+    .map((a) => norm(a.innerText))
+    .filter((t) => /\+\s*[\d,]+/.test(t))
+    .map((t) => ({ text: t.replace(/\s*\d+\/\d+\s*工作.*/, "").slice(0, 40), progress: t.match(/\d+\/\d+\s*工作/)?.[0] ?? "" }));
+  return { today, streaks, cardsDone, cardsLeft, quests };
 });
 log("结束", await readStatus());
-log("已点击", results.length, "个；页面显示已完成", summary.done, "个");
-if (summary.pending.length) log("仍未完成:", summary.pending);
+log("===== 自检 =====");
+log(`今天的点数: ${check.today}`);
+log(`${check.cardsLeft.length ? "⚠️" : "✅"} 繼續賺取卡片: 已完成 ${check.cardsDone} 个` +
+  (check.cardsLeft.length ? `，未完成 ${check.cardsLeft.length} 个: ${check.cardsLeft.join(" | ")}` : ""));
+for (const s of check.streaks) {
+  // App 签到需要手机，脚本做不了，不算问题
+  const manual = /應用程式|应用程序|簽到|签到/.test(s.title + s.progress);
+  log(`${s.done ? "✅" : manual ? "➖" : "⚠️"} ${s.title}: ${s.progress}${!s.done && manual ? "（需手机 App，脚本不处理）" : ""}`);
+}
+for (const q of check.quests) log(`ℹ️ 任务 ${q.text}: ${q.progress}（后续步骤通常每天解锁一步）`);
+log(`本次点击: 卡片 ${results.length} 个，面板任务 ${drawerTried.length} 个，检查多步任务 ${quests.length} 个`);
 
 await task.finish({ keep: [] });
