@@ -1,0 +1,73 @@
+# ms-rewards-autopilot
+
+自动完成 [Microsoft Rewards](https://rewards.bing.com/earn) 网页上的每日任务。
+
+> ⚠️ Microsoft Rewards 的使用条款禁止用自动化方式赚取点数，账号可能被暂停或清空点数。使用风险自负。本项目不包含任何反检测手段。
+
+## 能做什么
+
+| 任务 | 处理方式 |
+| --- | --- |
+| "繼續賺取"里所有带 `+N` 的卡片（每日箴言、测验、拼图、搜索话题…） | 逐个点击；每次点击后重新加载页面（同一次页面加载只会记录第一次点击） |
+| 每日設定連續達標（右侧面板里的 3 个 +10 任务） | 打开每张連續達標/晉級卡片的面板，点击其中未完成的任务 |
+| 多步任务（quest，例如"十二月流行趨勢探索"） | 只处理带点数的；按顺序点当前可用的步骤，后续步骤一般隔 24 小时解锁，所以每天推进一步 |
+| 儀表板 | 依次打开各区块（"查看您的新儀表板"任务要求），并领取"準備好領取"的点数 |
+
+**不做的**：标"需要銀級會員"的锁定卡片；Bing App 签到（手机）；桌面奖励应用每周任务；设为默认搜索引擎；Discord / Xbox Game Pass 等需要第三方注册或付费的任务。
+
+## 目录
+
+```
+extension/      Edge / Chrome 扩展（推荐）：装好后每天在 Edge 里自动运行
+  manifest.json
+  background.js 调度：定时、开窗口、执行任务、记录日志
+  tasks.js      注入 rewards.bing.com 页面执行的函数（扩展和测试共用）
+  popup.*       扩展弹窗：上次结果、立即运行、设置、日志
+ego-script/     同样功能的 ego-browser 脚本版本（不用装扩展）
+edge-browse/    在本地 Edge 里"浏览"30 分钟，用于 Edge 瀏覽連續達標
+test/           用 ego-browser 在真实页面上测试 tasks.js
+```
+
+## 安装扩展（Edge）
+
+1. Edge 地址栏打开 `edge://extensions`。
+2. 打开左下角"开发人员模式"。
+3. 点"加载解压缩的扩展"，选择本仓库的 `extension` 文件夹。
+4. 在 Edge 里登录 https://rewards.bing.com（用你的 Rewards 账号）。
+5. 点工具栏上的扩展图标 →"立即运行"试一次（约 3–5 分钟，会弹出一个不抢焦点的窗口，跑完自动关闭）。
+
+之后只要 Edge 开着，扩展每 30 分钟检查一次：当天还没跑过、且已过设置的起始时间（默认 8 点），就自动跑一遍。图标角标显示今天新增的点数，`!` 表示出错（看弹窗里的日志）。
+
+设置（弹窗里）：
+- **每天自动运行**：关掉后只能手动运行。
+- **不早于 N 点**：每天的最早运行时间。
+- **在最小化窗口中运行**：更不打扰，但最小化页面可能不渲染，部分任务可能不被记录；如发现有任务没完成，关掉此项。
+
+## ego-browser 脚本版
+
+需要安装 ego lite（`ego-browser` 命令行）并在其中登录 Rewards：
+
+```powershell
+.\ego-script\run.ps1
+```
+
+日志写入 `ego-script\logs\`。
+
+## Edge 瀏覽連續達標（每天 30 分钟）
+
+前提：**Edge 浏览器本身**登录了 Rewards 账号（右上角头像，不只是网页登录），并在 Rewards 页面的"Edge 瀏覽連續達標"面板里点过"啟動連續達標"。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\edge-browse\edge-browse.ps1 -Minutes 35
+```
+
+脚本每 5 分钟在 Edge 里打开一个网站，每 60 秒把 Edge 切到前台滚动一下。运行期间尽量不要操作电脑。是否被 Rewards 计入尚未验证。
+
+## 测试
+
+```powershell
+ego-browser nodejs -e "await import('file:///D:/CODE/ms-rewards-autopilot/test/page-functions.mjs')"   # 注意：会真的点击未完成任务
+ego-browser nodejs -e "await import('file:///D:/CODE/ms-rewards-autopilot/test/load-background.mjs')"  # 只检查 background.js 能否加载
+```
+
+页面结构按繁体中文界面（zh-TW）编写，也匹配了部分简体/英文文案；Rewards 改版后可能需要更新 `extension/tasks.js` 里的选择器。

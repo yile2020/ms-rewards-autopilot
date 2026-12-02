@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>MS Rewards Autopilot</title>
+<style>
+  body { width: 360px; margin: 0; padding: 12px 14px; font: 13px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif; color: #1b1b1b; background: #fafafa; }
+  h1 { font-size: 15px; margin: 0 0 8px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; }
+  .card { background: #fff; border: 1px solid #e3e3e3; border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+  .muted { color: #666; }
+  .big { font-size: 18px; font-weight: 600; }
+  button { padding: 6px 12px; border: 0; border-radius: 6px; background: #0f6cbd; color: #fff; cursor: pointer; font: inherit; }
+  button:disabled { background: #9bb8d3; cursor: default; }
+  button.link { background: none; color: #0f6cbd; padding: 0; }
+  input[type=number] { width: 48px; }
+  pre { max-height: 180px; overflow: auto; background: #1e1e1e; color: #ddd; padding: 8px; border-radius: 6px; font: 11px/1.45 Consolas, monospace; white-space: pre-wrap; margin: 0; }
+  ul { margin: 4px 0 0; padding-left: 18px; }
+  .err { color: #c42b1c; }
+</style>
+</head>
+<body>
+  <h1>MS Rewards Autopilot</h1>
+  <div class="card">
+    <div class="row"><span class="muted">上次运行</span><span id="last">—</span></div>
+    <div class="row"><span class="muted">点数</span><span id="points" class="big">—</span></div>
+    <div id="error" class="err"></div>
+    <div id="pendingBox" hidden><span class="muted">仍未完成：</span><ul id="pending"></ul></div>
+  </div>
+  <div class="row">
+    <button id="run">立即运行</button>
+    <span id="status" class="muted"></span>
+  </div>
+  <div class="card">
+    <div class="row"><label><input type="checkbox" id="auto"> 每天自动运行</label>
+      <label>不早于 <input type="number" id="startHour" min="0" max="23"> 点</label></div>
+    <div class="row"><label><input type="checkbox" id="minimized"> 在最小化窗口中运行</label></div>
+  </div>
+  <div class="row"><span class="muted">日志</span><button class="link" id="clear">清空</button></div>
+  <pre id="log"></pre>
+  <script src="popup.js"></script>
+</body>
+</html>

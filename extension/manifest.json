@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "MS Rewards Autopilot",
+  "version": "0.1.0",
+  "description": "每天自动完成 Microsoft Rewards 网页上的每日任务（卡片、每日設定、任务、领取点数）。",
+  "permissions": ["alarms", "tabs", "storage", "scripting"],
+  "host_permissions": ["https://rewards.bing.com/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_title": "MS Rewards Autopilot", "default_popup": "popup.html" }
+}
