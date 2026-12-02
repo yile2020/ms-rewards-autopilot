@@ -1,0 +1,237 @@
+#!/usr/bin/env bash
+# ms-rewards-autopilot：Windows（Git Bash）和 macOS 通用的入口脚本
+#
+#   bash rewards.sh run              跑一次（日志写到 ego-script/logs/）
+#   bash rewards.sh install [HH:MM]  注册每天定时运行，默认 09:00
+#                                    Windows：任务计划程序（每天定时 + 登录后 10 分钟；错过会补跑）
+#                                    macOS  ：launchd（每天定时；睡眠错过会在唤醒后补跑）
+#   bash rewards.sh uninstall        删除定时任务
+#   bash rewards.sh status           查看定时任务状态和最近一次自检结果
+#
+# 前提：已安装 ego lite（ego-browser 命令），并已在 ego 浏览器里登录 rewards.bing.com
+set -u
+# 从计划任务 / launchd 启动时 PATH 很短：确保 uname、sed、tee 等基础命令可用
+PATH="/usr/bin:/bin:$PATH"
+
+# 在 Windows 的 PowerShell 里敲 bash，打开的常常是 WSL 而不是 Git Bash。
+# ego-browser 是 Windows 程序，这里检测到 WSL 就转交给 Git Bash 执行。
+if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null; then
+  self_win="$(wslpath -w "$(readlink -f "${BASH_SOURCE[0]}")")"
+  for gb in "/mnt/c/Program Files/Git/bin/bash.exe" "/mnt/c/Program Files (x86)/Git/bin/bash.exe"; do
+    if [ -x "$gb" ]; then
+      cd /mnt/c 2>/dev/null || true   # 避免 Windows 程序继承一个 WSL 路径作为工作目录
+      exec "$gb" "$self_win" "$@"
+    fi
+  done
+  echo "错误：检测到 WSL，但找不到 Git for Windows（C:\\Program Files\\Git）。请安装 Git for Windows，或在 Git Bash 里运行。" >&2
+  exit 1
+fi
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CORE="$ROOT/ego-script/rewards-auto.mjs"
+LOG_DIR="$ROOT/ego-script/logs"
+TASK_NAME="MS Rewards Autopilot"      # Windows 计划任务名
+LABEL="com.ms-rewards-autopilot"      # macOS launchd 标签
+
+case "$(uname -s)" in
+  Darwin) OS=mac ;;
+  MINGW* | MSYS* | CYGWIN*) OS=win ;;
+  Linux) OS=linux ;;
+  *) OS=other ;;
+esac
+
+die() { echo "错误：$*" >&2; exit 1; }
+
+find_ego() {
+  if [ -n "${EGO_BROWSER:-}" ] && [ -x "$EGO_BROWSER" ]; then echo "$EGO_BROWSER"; return; fi
+  local p
+  p="$(command -v ego-browser 2>/dev/null || true)"
+  if [ -n "$p" ]; then echo "$p"; return; fi
+  # 定时任务里的 PATH 可能很短，再试常见安装位置
+  for p in "$HOME/.local/bin/ego-browser" \
+           "$HOME/.local/share/ego/active_version_dir/ego-browser" \
+           "$HOME/.local/share/ego/active_version_dir/ego-browser.exe" \
+           /usr/local/bin/ego-browser /opt/homebrew/bin/ego-browser; do
+    if [ -x "$p" ]; then echo "$p"; return; fi
+  done
+}
+
+# 把本地路径转成 file:// URL（Windows 用 D:/... 形式，空格转义）
+file_url() {
+  local p="$1"
+  if [ "$OS" = win ]; then p="/$(cygpath -m "$p")"; fi
+  printf 'file://%s' "$(printf '%s' "$p" | sed 's/ /%20/g')"
+}
+
+xml_escape() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'; }
+
+parse_time() {
+  local at="${1:-09:00}"
+  [[ "$at" =~ ^([0-9]{1,2}):([0-9]{2})$ ]] || die "时间格式应为 HH:MM，例如 09:00"
+  HOUR=$((10#${BASH_REMATCH[1]})); MINUTE=$((10#${BASH_REMATCH[2]}))
+  [ "$HOUR" -le 23 ] && [ "$MINUTE" -le 59 ] || die "时间超出范围：$at"
+}
+
+# ---------------- run ----------------
+cmd_run() {
+  mkdir -p "$LOG_DIR"
+  find "$LOG_DIR" -name '*.log' -mtime +30 -delete 2>/dev/null || true
+  local log="$LOG_DIR/$(date +%Y%m%d-%H%M).log" ego
+  ego="$(find_ego)"
+  if [ -z "$ego" ]; then
+    echo "$(date +%H:%M:%S) 找不到 ego-browser 命令，请先安装 ego lite 并完成首次引导" | tee -a "$log"
+    exit 1
+  fi
+  "$ego" nodejs -e "await import('$(file_url "$CORE")')" 2>&1 | tee -a "$log"
+  local rc="${PIPESTATUS[0]}"
+  echo "日志：$log"
+  return "$rc"
+}
+
+# ---------------- Windows ----------------
+win_install() {
+  local bash_exe script user xml start
+  # 优先用 Git\bin\bash.exe（Git 官方入口，会自动配好 PATH）；usr\bin\bash.exe 在计划任务里缺少基础命令
+  bash_exe="$(cygpath -w /)bin\\bash.exe"
+  [ -f "$(cygpath -u "$bash_exe")" ] || bash_exe="$(cygpath -w "$(command -v bash)")"
+  script="$(cygpath -m "$ROOT/rewards.sh")"
+  user="${USERDOMAIN:-$COMPUTERNAME}\\$USERNAME"
+  start="$(date +%Y-%m-%d)T$(printf '%02d:%02d' "$HOUR" "$MINUTE"):00"
+  xml="$(mktemp)"
+  # 用隐藏窗口的 PowerShell 启动 bash，避免定时运行时弹出黑色控制台窗口
+  cat > "$xml" <<EOF
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>每天自动完成 Microsoft Rewards 网页任务（ego-browser）。github.com/yile2020/ms-rewards-autopilot</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>$start</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
+    </CalendarTrigger>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>$(xml_escape "$user")</UserId>
+      <Delay>PT10M</Delay>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>$(xml_escape "$user")</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <ExecutionTimeLimit>PT30M</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>$(xml_escape "-NoProfile -WindowStyle Hidden -Command \"& '$bash_exe' '$script' run\"")</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+EOF
+  powershell.exe -NoProfile -Command \
+    "Register-ScheduledTask -TaskName '$TASK_NAME' -Xml (Get-Content -Raw -Encoding UTF8 '$(cygpath -w "$xml")') -Force | Out-Null" \
+    || { rm -f "$xml"; die "注册计划任务失败"; }
+  rm -f "$xml"
+  printf '已注册计划任务 "%s"：每天 %02d:%02d 运行，登录后 10 分钟也会运行一次；错过时间会在开机后补跑。\n' "$TASK_NAME" "$HOUR" "$MINUTE"
+  echo "立即试跑：bash rewards.sh run"
+}
+win_uninstall() {
+  powershell.exe -NoProfile -Command "Unregister-ScheduledTask -TaskName '$TASK_NAME' -Confirm:\$false -ErrorAction SilentlyContinue"
+  echo "已删除计划任务 \"$TASK_NAME\""
+}
+win_status() {
+  powershell.exe -NoProfile -Command \
+    "\$t = Get-ScheduledTask -TaskName '$TASK_NAME' -ErrorAction SilentlyContinue; if (-not \$t) { '未注册定时任务' } else { \$i = \$t | Get-ScheduledTaskInfo; '定时任务: ' + \$t.State + '  上次运行: ' + \$i.LastRunTime + '  结果: ' + \$i.LastTaskResult + '  下次运行: ' + \$i.NextRunTime }"
+}
+
+# ---------------- macOS ----------------
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+mac_install() {
+  local ego domain="gui/$(id -u)"
+  ego="$(find_ego)"
+  [ -n "$ego" ] || die "找不到 ego-browser 命令，请先安装 ego lite 并完成首次引导（通常装在 ~/.local/bin）"
+  chmod +x "$ROOT/rewards.sh" 2>/dev/null || true
+  mkdir -p "$HOME/Library/LaunchAgents" "$LOG_DIR"
+  cat > "$PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>$(xml_escape "$ROOT/rewards.sh")</string>
+    <string>run</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>EGO_BROWSER</key><string>$(xml_escape "$ego")</string>
+    <key>PATH</key><string>$(xml_escape "$(dirname "$ego")"):/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>LANG</key><string>en_US.UTF-8</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key><integer>$HOUR</integer>
+    <key>Minute</key><integer>$MINUTE</integer>
+  </dict>
+  <key>StandardOutPath</key><string>$(xml_escape "$LOG_DIR/launchd.out.log")</string>
+  <key>StandardErrorPath</key><string>$(xml_escape "$LOG_DIR/launchd.err.log")</string>
+</dict>
+</plist>
+EOF
+  plutil -lint "$PLIST" >/dev/null || die "生成的 plist 无效：$PLIST"
+  launchctl bootout "$domain/$LABEL" 2>/dev/null || true
+  launchctl bootstrap "$domain" "$PLIST" || die "launchctl 注册失败"
+  printf '已注册定时任务 %s：每天 %02d:%02d 运行（睡眠错过会在唤醒后补跑）\n' "$LABEL" "$HOUR" "$MINUTE"
+  echo "立即试跑：bash rewards.sh run"
+}
+mac_uninstall() {
+  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+  rm -f "$PLIST"
+  echo "已删除定时任务 $LABEL"
+}
+mac_status() {
+  if [ -f "$PLIST" ] && launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
+    echo "定时任务: 已注册 ($PLIST)"
+    launchctl print "gui/$(id -u)/$LABEL" 2>/dev/null | grep -E 'state =|last exit code' | sed 's/^[[:space:]]*/  /'
+  else
+    echo "未注册定时任务"
+  fi
+}
+
+# ---------------- status：最近一次自检 ----------------
+last_check() {
+  local last
+  last="$(ls -t "$LOG_DIR"/2*.log 2>/dev/null | head -1)"
+  [ -n "$last" ] || { echo "还没有运行日志"; return; }
+  echo "最近一次日志：$last"
+  sed -n '/===== 自检 =====/,$p' "$last"
+}
+
+cmd="${1:-help}"
+case "$cmd" in
+  run) cmd_run ;;
+  install)
+    parse_time "${2:-09:00}"
+    case "$OS" in win) win_install ;; mac) mac_install ;; *) die "定时任务目前只支持 Windows 和 macOS；Linux 可用 cron 定时执行：bash $ROOT/rewards.sh run" ;; esac ;;
+  uninstall)
+    case "$OS" in win) win_uninstall ;; mac) mac_uninstall ;; *) die "当前系统不支持" ;; esac ;;
+  status)
+    case "$OS" in win) win_status ;; mac) mac_status ;; *) echo "当前系统没有内置定时任务" ;; esac
+    last_check ;;
+  *)
+    sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+esac
