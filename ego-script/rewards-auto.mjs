@@ -25,6 +25,12 @@ async function openEarn() {
     await page.click("loc=role:button[name*='更多']").catch(() => {});
     await page.waitForTimeout(1200);
   }
+  // 等"繼續賺取"区的卡片渲染出来（重新加载后有时要多等几秒，否则会误以为没卡片可点）
+  for (let i = 0; i < 10; i++) {
+    const n = await page.evaluate(() => document.querySelectorAll("#moreactivities a[href]").length);
+    if (n > 0) break;
+    await page.waitForTimeout(1000);
+  }
 }
 
 async function readStatus() {
@@ -61,8 +67,16 @@ log("开始", await readStatus());
 
 const tried = [];
 const results = [];
+let recheck = 0;
 for (let i = 0; i < MAX_CLICKS; i++) {
-  const card = await markNextCard(tried);
+  let card = await markNextCard(tried);
+  if (!card && recheck < 2) {
+    // 找不到时再等一下、重新加载确认一次，避免页面没渲染完就提前结束
+    recheck++;
+    await page.waitForTimeout(5000);
+    await openEarn();
+    card = await markNextCard(tried);
+  }
   if (!card) break;
   tried.push(card.key);
   log("点击:", card.text);
