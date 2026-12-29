@@ -18,11 +18,14 @@ async function openEarn() {
   await page.waitForTimeout(3000);
   // 展开"顯示更多"
   for (let i = 0; i < 3; i++) {
-    const has = await page.evaluate(() =>
-      [...document.querySelectorAll("button")].some((b) => /顯示更多|显示更多|Show more/i.test(b.innerText)),
-    );
+    const has = await page.evaluate(() => {
+      document.querySelectorAll("[data-auto-more]").forEach((e) => e.removeAttribute("data-auto-more"));
+      const b = [...document.querySelectorAll("button")].find((b) => /顯示更多|显示更多|Show more/i.test(b.innerText));
+      b?.setAttribute("data-auto-more", "1");
+      return !!b;
+    });
     if (!has) break;
-    await page.click("loc=role:button[name*='更多']").catch(() => {});
+    await page.click("[data-auto-more='1']").catch(() => {});
     await page.waitForTimeout(1200);
   }
   // 等"繼續賺取"区的卡片渲染出来（重新加载后有时要多等几秒，否则会误以为没卡片可点）
@@ -107,7 +110,7 @@ async function markNextDrawerTask() {
   const titles = await page.evaluate(() =>
     [...document.querySelectorAll("[role=group] button")]
       .map((b) => b.innerText.trim().split("\n")[0].trim())
-      .filter((t) => t && !/顯示更多|显示更多/.test(t)),
+      .filter((t) => t && !/顯示更多|显示更多|Show more/i.test(t)),
   );
   for (const title of titles) {
     const ok = await page.evaluate((title) => {
@@ -128,7 +131,7 @@ async function markNextDrawerTask() {
       for (const a of dlg.querySelectorAll("a[href]")) {
         const t = a.innerText.replace(/\s+/g, " ").trim();
         const key = a.getAttribute("href");
-        if (!/\+\s*\d+/.test(t) || /已完成|Completed/.test(t) || a.getAttribute("data-disabled") === "true") continue;
+        if (!/\+\s*\d+/.test(t) || /已完成|Completed/i.test(t) || a.getAttribute("data-disabled") === "true") continue;
         if (tried.includes(key)) continue;
         a.setAttribute("data-auto-target", "1");
         a.scrollIntoView({ block: "center" });
@@ -160,7 +163,7 @@ for (let i = 0; i < 15; i++) {
 await openEarn();
 const quests = await page.evaluate(() =>
   [...document.querySelectorAll("a[href*='/earn/quest/']")]
-    .filter((a) => /\+\s*\d+/.test(a.innerText) && !/已完成/.test(a.innerText))
+    .filter((a) => /\+\s*\d+/.test(a.innerText) && !/已完成|Completed/i.test(a.innerText))
     .map((a) => ({ href: a.href.split("?")[0], text: a.innerText.replace(/\s+/g, " ").slice(0, 60) }))
     .filter((q, i, arr) => arr.findIndex((x) => x.href === q.href) === i),
 );
@@ -197,23 +200,46 @@ await page.waitForTimeout(4000);
 async function closeDialog() {
   for (let k = 0; k < 3; k++) {
     if (!(await page.evaluate(() => !!document.querySelector("[role=dialog]")))) return;
-    await page.click("[role=dialog] >> text=關閉", { label: "close dialog" }).catch(() => page.keyboard.press("Escape"));
+    const marked = await page.evaluate(() => {
+      document.querySelectorAll("[data-auto-close]").forEach((e) => e.removeAttribute("data-auto-close"));
+      const b = [...document.querySelectorAll("[role=dialog] button")]
+        .find((b) => /關閉|关闭|Close/i.test(b.getAttribute("aria-label") || b.innerText));
+      b?.setAttribute("data-auto-close", "1");
+      return !!b;
+    });
+    const esc = () => page.press("body", "Escape").catch(() => {});
+    if (marked) await page.click("[data-auto-close='1']", { label: "close dialog" }).catch(esc);
+    else await esc();
     await page.waitForTimeout(800);
   }
 }
-for (const n of ["您的進度", "每日設定", "您的活動", "精選兌換", "成就", "您的權益"]) {
+const SECTIONS = [
+  "您的進度", "每日設定", "您的活動", "精選兌換", "成就", "您的權益",
+  "您的进度", "每日设置", "您的活动", "精选兑换", "您的权益",
+  "Your progress", "Daily set", "Your activity", "Achievements",
+];
+// 只点当前语言页面上真实存在的区块
+const present = await page.evaluate((names) => names.filter((n) => document.querySelector(`button[aria-label="${n}"]`)), SECTIONS);
+for (const n of present) {
   await closeDialog();
   await page.click(`button[aria-label="${n}"]`, { label: "open section" }).catch(() => {});
   await page.waitForTimeout(1200);
 }
 await closeDialog();
-const claimable = await page.evaluate(() =>
-  [...document.querySelectorAll("button")].find((b) => /準備好領取|准备好领取/.test(b.innerText))?.innerText.match(/\d[\d,]*/)?.[0],
-);
+const claimable = await page.evaluate(() => {
+  const b = [...document.querySelectorAll("button")].find((b) => /準備好領取|准备好领取|Ready to claim/i.test(b.innerText));
+  b?.setAttribute("data-auto-claim", "open");
+  return b?.innerText.match(/\d[\d,]*/)?.[0];
+});
 if (claimable && claimable !== "0") {
-  await page.click("text=準備好領取", { label: "open claim panel" }).catch(() => {});
+  await page.click("[data-auto-claim='open']", { label: "open claim panel" }).catch(() => {});
   await page.waitForTimeout(2000);
-  await page.click("loc=role:button[name*='領取點數']", { label: "claim points" })
+  await page.evaluate(() => {
+    [...document.querySelectorAll("button")]
+      .find((b) => /領取點數|领取积分|领取点数|Claim points/i.test(b.getAttribute("aria-label") || b.innerText))
+      ?.setAttribute("data-auto-claim", "confirm");
+  });
+  await page.click("[data-auto-claim='confirm']", { label: "claim points" })
     .then(() => log("已领取待领点数:", claimable))
     .catch((e) => log("领取失败:", e.message));
   await page.waitForTimeout(3000);
@@ -224,7 +250,7 @@ await openEarn();
 const check = await page.evaluate(() => {
   const norm = (s) => s.replace(/\s+/g, " ").trim();
   // 今天的點數
-  const label = [...document.querySelectorAll("p")].find((p) => /^(今天的點數|今天的积分|今天的点数)$/.test(p.textContent.trim()));
+  const label = [...document.querySelectorAll("p")].find((p) => /^(今天的點數|今天的积分|今天的点数|Today's points)$/i.test(p.textContent.trim()));
   const todayBox = label?.closest("button") || label?.parentElement?.parentElement;
   const today = todayBox?.innerText.replace(label.textContent, "").match(/\d[\d,]*/)?.[0] ?? "?";
   // 連續達標进度，例如 "每日設定連續達標 活動: 3/3"
@@ -240,9 +266,9 @@ const check = await page.evaluate(() => {
   // 繼續賺取卡片
   const cards = [...document.querySelectorAll("#moreactivities a[href], #moreactivities [data-rac][href]")]
     .map((a) => norm(a.innerText))
-    .filter((t) => /\+\s*\d+|已完成/.test(t) && !/需要.*(會員|会员)/.test(t));
-  const cardsDone = cards.filter((t) => /已完成/.test(t)).length;
-  const cardsLeft = cards.filter((t) => !/已完成/.test(t)).map((t) => t.slice(0, 40));
+    .filter((t) => /\+\s*\d+|已完成|Completed/i.test(t) && !/需要.*(會員|会员)|Requires/i.test(t));
+  const cardsDone = cards.filter((t) => /已完成|Completed/i.test(t)).length;
+  const cardsLeft = cards.filter((t) => !/已完成|Completed/i.test(t)).map((t) => t.slice(0, 40));
   // 多步任务进度
   const quests = [...document.querySelectorAll("a[href*='/earn/quest/']")]
     .map((a) => norm(a.innerText))
@@ -260,7 +286,7 @@ log(`${check.cardsLeft.length || noCards ? "⚠️" : "✅"} 繼續賺取卡片:
   (check.cardsLeft.length ? `，未完成 ${check.cardsLeft.length} 个: ${check.cardsLeft.join(" | ")}` : ""));
 for (const s of check.streaks) {
   // App 签到需要手机，脚本做不了，不算问题
-  const manual = /應用程式|应用程序|簽到|签到/.test(s.title + s.progress);
+  const manual = /應用程式|应用程序|應用|应用|簽到|签到|\bapp\b|check-?in/i.test(s.title + s.progress);
   log(`${s.done ? "✅" : manual ? "➖" : "⚠️"} ${s.title}: ${s.progress}${!s.done && manual ? "（需手机 App，脚本不处理）" : ""}`);
 }
 for (const q of check.quests) log(`ℹ️ 任务 ${q.text}: ${q.progress}（后续步骤通常每天解锁一步）`);

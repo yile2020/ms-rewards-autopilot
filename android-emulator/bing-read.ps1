@@ -24,21 +24,57 @@ function Get-Screen {
     return @($xml.SelectNodes('//node'))
 }
 
+# 坐标以 1080x2400 为基准，按实际屏幕换算
+$screenW = 1080; $screenH = 2400
+function Get-ScaledX([int]$v) { [int]($v * $screenW / 1080) }
+function Get-ScaledY([int]$v) { [int]($v * $screenH / 2400) }
+function Set-ScreenSize {
+    # 有 Override size 时它在最后一行，以它为准
+    $m = & $adb shell wm size | Select-String '(\d+)x(\d+)' | Select-Object -Last 1
+    if ($m) {
+        $script:screenW = [int]$m.Matches[0].Groups[1].Value
+        $script:screenH = [int]$m.Matches[0].Groups[2].Value
+    }
+}
+
+# 底部"主页"按钮的中心；找不到时返回 $null
+function Get-HomeButton($nodes) {
+    foreach ($n in $nodes) {
+        if ($n.'content-desc' -notmatch '^(主页|首页|主頁|首頁|Home)$') { continue }
+        if ($n.bounds -notmatch '\[(\d+),(\d+)\]\[(\d+),(\d+)\]') { continue }
+        $x = ([int]$Matches[1] + [int]$Matches[3]) / 2; $y = ([int]$Matches[2] + [int]$Matches[4]) / 2
+        if ($y -gt $screenH * 0.8) { return [pscustomobject]@{ X = [int]$x; Y = [int]$y } }
+    }
+}
+
 # 文章卡片的描述形如 "标题. 来源, · 6 小时"；带"广告"的跳过
 function Get-Articles($nodes) {
     foreach ($n in $nodes) {
         $desc = $n.'content-desc'
-        if ($desc -notmatch ', · \d+ ' -or $desc -match '广告') { continue }
+        if ($desc -notmatch ', · \d+' -or $desc -match '广告|廣告|\bAd\b|Sponsored') { continue }
         if ($n.bounds -notmatch '\[(\d+),(\d+)\]\[(\d+),(\d+)\]') { continue }
         $top = [int]$Matches[2]; $bottom = [int]$Matches[4]
-        $y = $bottom - 90   # 点卡片下部的标题，避开右上角"更多"
-        if ($y -gt 300 -and $y -lt 2100 -and ($bottom - $top) -gt 200) {
-            [pscustomobject]@{ Title = $desc; Key = ($desc -replace ', · .*$', ''); X = 400; Y = $y }
+        $y = $bottom - (Get-ScaledY 90)   # 点卡片下部的标题，避开右上角"更多"
+        if ($y -gt (Get-ScaledY 300) -and $y -lt (Get-ScaledY 2100) -and ($bottom - $top) -gt (Get-ScaledY 200)) {
+            [pscustomobject]@{ Title = $desc; Key = ($desc -replace ', · .*$', ''); X = (Get-ScaledX 400); Y = $y }
         }
     }
 }
 
-function Move-Up { & $adb shell input swipe 540 1350 540 500 300; Start-Sleep 2 }
+function Move-Up {
+    $x = Get-ScaledX 540
+    & $adb shell input swipe $x (Get-ScaledY 1350) $x (Get-ScaledY 500) 300
+    Start-Sleep 2
+}
+
+function Open-BingHome {
+    & $adb shell monkey -p $package -c android.intent.category.LAUNCHER 1 2>$null | Out-Null
+    Start-Sleep 5
+    $btn = Get-HomeButton (Get-Screen)
+    if (-not $btn) { $btn = [pscustomobject]@{ X = (Get-ScaledX 233); Y = (Get-ScaledY 2262) } }
+    & $adb shell input tap $btn.X $btn.Y
+    Start-Sleep 3
+}
 
 function Test-BingFront {
     [bool](& $adb shell dumpsys activity activities | Select-String 'topResumedActivity' | Select-String $package)
@@ -74,6 +110,7 @@ function Start-EmulatorIfNeeded {
 
 $startedEmulator = $false
 Start-EmulatorIfNeeded
+Set-ScreenSize
 
 if ($DryRun) {
     Get-Articles (Get-Screen) | Format-Table Y, Title -Wrap
@@ -82,17 +119,20 @@ if ($DryRun) {
 
 & $adb shell input keyevent 224      # 点亮屏幕
 & $adb shell wm dismiss-keyguard
-& $adb shell monkey -p $package -c android.intent.category.LAUNCHER 1 2>$null | Out-Null
-Start-Sleep 5
-& $adb shell input tap 233 2262   # 底部"主页"
-Start-Sleep 3
+Open-BingHome
 
 $seen = [System.Collections.Generic.HashSet[string]]::new()
 $end = (Get-Date).AddMinutes($Minutes)
 $misses = 0
+$reopens = 0
 
 while ((Get-Date) -lt $end) {
-    if (-not (Test-BingFront)) { Write-Warning '必应不在前台，停止。'; break }
+    if (-not (Test-BingFront)) {
+        if (++$reopens -gt 3) { Write-Warning '必应多次退到后台，停止。'; break }
+        Write-Host '必应不在前台，重新打开。'
+        Open-BingHome
+        continue
+    }
 
     $next = Get-Articles (Get-Screen) | Where-Object { -not $seen.Contains($_.Key) } | Select-Object -First 1
     if (-not $next) {

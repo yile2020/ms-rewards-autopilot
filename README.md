@@ -126,6 +126,7 @@ powershell -ExecutionPolicy Bypass -File .\edge-browse\edge-browse.ps1 -Minutes 
 
 - 每天只跑一次，默认 15 分钟；用环境变量 `PHONE_MINUTES` 改时长，设为 `0` 关闭。
 - 模拟器如果是脚本启动的，读完会自动关掉；本来就开着的不动。
+- 坐标按模拟器的实际分辨率换算；必应意外退到后台时会重新打开。
 - 只操作模拟器，不碰 USB 连接的真机；没装 Android SDK 的电脑会自动跳过。
 - 之前注册过定时任务的，请重新 `bash rewards.sh install 时间` 一次：旧任务限时 30 分钟，新的是 90 分钟。
 
@@ -152,4 +153,4 @@ ego-browser nodejs -e "await import('file:///<仓库路径>/test/page-functions.
 ego-browser nodejs -e "await import('file:///<仓库路径>/test/load-background.mjs')"  # 只检查扩展 background.js 能否加载
 ```
 
-页面结构按繁体中文界面（zh-TW）编写，也匹配了部分简体/英文文案；Rewards 改版后可能需要更新 `ego-script/rewards-auto.mjs`（以及扩展的 `extension/tasks.js`）里的选择器。
+页面结构按繁体中文界面（zh-TW）编写并实际使用；简体和英文按文案做了匹配，但没有在真实页面上验证过；Rewards 改版后可能需要更新 `ego-script/rewards-auto.mjs`（以及扩展的 `extension/tasks.js`）里的选择器。
