@@ -12,9 +12,11 @@
 cd ms-rewards-autopilot          # Windows 例：cd D:\CODE\ms-rewards-autopilot
 ```
 
-| 想做什么 | 命令（Windows PowerShell / Git Bash / macOS 终端都一样） |
+| 想做什么 | 命令 |
 | --- | --- |
-| 跑一次（网页任务 + 手机阅读），看着它做 | `bash rewards.sh run` |
+| 只检查登录和当前页面进度，不点击任务 | `bash rewards.sh check` |
+| 跑一次网页任务 | `bash rewards.sh run`（Windows 默认接着跑手机阅读，macOS 需手动开启） |
+| 只打开安卓模拟器（macOS） | `bash rewards.sh emulator`，也可以双击仓库里的 `启动模拟器.command` |
 | 只跑手机阅读 | `bash rewards.sh phone`（默认 15 分钟，`phone 30` 改时长） |
 | 设成每天 9 点自动跑 | `bash rewards.sh install 09:00` |
 | 改成每天 8 点 | `bash rewards.sh install 08:00`（重新 install 会覆盖原来的时间） |
@@ -23,7 +25,8 @@ cd ms-rewards-autopilot          # Windows 例：cd D:\CODE\ms-rewards-autopilot
 | 更新到最新代码 | `git pull` |
 | 看帮助 | `bash rewards.sh` |
 
-- 日志在 `ego-script/logs/`，文件名是运行时间（如 `20261202-0900.log`）。最后一段"自检"就是这次的完成情况，说明见下文[怎么判断跑得好不好](#怎么判断跑得好不好)。
+- `check` 只打开一次积分赚取页，读取当前已加载的内容，不展开卡片、不启动模拟器，也不写运行日志。
+- 日志在 `ego-script/logs/`，文件名是运行时间（如 `20261202-0900.log`）。如果运行中断，`status` 会显示最近的错误，正常结束时会显示[自检结果](#怎么判断跑得好不好)。
 - 网页任务失败（例如断网）会隔 5 分钟重试，最多共 3 次；可用环境变量 `RETRY_TIMES`、`RETRY_WAIT`（秒）调整。没登录时不重试。
 - 第一次在新电脑上用，先看下面的"快速开始"。
 
@@ -41,7 +44,8 @@ cd ms-rewards-autopilot          # Windows 例：cd D:\CODE\ms-rewards-autopilot
 ```bash
 git clone https://github.com/yile2020/ms-rewards-autopilot.git
 cd ms-rewards-autopilot
-bash rewards.sh run              # 跑一次，3–5 分钟
+bash rewards.sh check            # 先只读检查页面和今日积分
+bash rewards.sh run              # 实际执行任务
 bash rewards.sh install 09:00    # 每天 9 点自动跑
 bash rewards.sh status           # 看定时任务状态 + 最近一次自检结果
 bash rewards.sh uninstall        # 删除定时任务
@@ -92,14 +96,15 @@ GitHub 上类似项目（如 TheNetsky/Microsoft-Rewards-Script、charlesbel/Mic
 ## 目录
 
 ```
-rewards.sh                入口脚本（Windows Git Bash / macOS 通用）：run / phone / install / uninstall / status
+rewards.sh                入口脚本（Windows Git Bash / macOS 通用），另有 macOS 专用的 emulator 命令
+启动模拟器.command        macOS 双击打开安卓模拟器
 ego-script/
   rewards-auto.mjs        核心逻辑，在 ego-browser 自带的 Node.js 里运行（与操作系统无关）
   logs/                   运行日志
 extension/                浏览器扩展版（实验性，仅 Chrome，见下）
 edge-browse/              Windows：在本地 Edge 里"浏览"30 分钟，用于 Edge 瀏覽連續達標
-android-emulator/         Windows：在安卓模拟器的必应 App 里浏览文章
-test/                     用 ego-browser 在真实页面上测试扩展的页面函数
+android-emulator/         Windows 用 PowerShell，macOS 用 Python 3 驱动安卓模拟器
+test/                     离线回归测试和扩展页面函数测试
 ```
 
 ## 浏览器扩展版（实验性，仅 Chrome）
@@ -120,17 +125,58 @@ powershell -ExecutionPolicy Bypass -File .\edge-browse\edge-browse.ps1 -Minutes 
 
 脚本每 5 分钟在 Edge 里打开一个网站，每 60 秒把 Edge 切到前台滚动一下。运行期间尽量不要操作电脑。是否被 Rewards 计入尚未验证。
 
-## 安卓模拟器里读必应文章（Windows，实验性）
+## 安卓模拟器里读必应文章（Windows 和 macOS，实验性）
 
-`bash rewards.sh run` 做完网页任务后会自动接着跑这部分，定时任务也一样：
+先用 Android Studio 创建虚拟设备，在里面安装必应 App（`com.microsoft.bing`），登录和网页端相同的微软账号并打开必应首页。模拟器和 ego 浏览器的登录状态相互独立。
 
-- 每天只跑一次，默认 15 分钟；用环境变量 `PHONE_MINUTES` 改时长，设为 `0` 关闭。
-- 模拟器如果是脚本启动的，读完会自动关掉；本来就开着的不动。
-- 坐标按模拟器的实际分辨率换算；必应意外退到后台时会重新打开。
-- 只操作模拟器，不碰 USB 连接的真机；没装 Android SDK 的电脑会自动跳过。
-- 之前注册过定时任务的，请重新 `bash rewards.sh install 时间` 一次：旧任务限时 30 分钟，新的是 90 分钟。
+可从 [Google Play](https://play.google.com/store/apps/details?id=com.microsoft.bing) 安装。Apple 芯片 Mac 上的 ARM64 模拟器也可以使用[微软必应官网](https://bingapp.microsoft.com/bing-china)的 Android 安装包，下载后把 APK 拖入模拟器窗口即可安装。
 
-前提：已用 Android Studio 建好虚拟设备，里面装了必应 App 并登录了 Rewards 账号。模拟器没开时脚本会自动启动它（默认取第一个虚拟设备，可用 `-Avd 名称` 指定），已经开着就直接用。需要 PowerShell；adb 默认从 `ANDROID_HOME` 找。
+- `bash rewards.sh phone 15` 单独运行手机阅读，不受每天一次的限制。
+- `run` 和定时任务在网页任务后按 `PHONE_MINUTES` 运行手机阅读，每天成功一次后跳过。设为 `0` 可关闭。Windows 默认 15 分钟，macOS 默认关闭，已有的 Mac 定时任务不用重装。
+- 只操作安卓模拟器，不操作 USB 真机。只关闭脚本自己启动的模拟器。脚本按屏幕尺寸换算坐标，跳过本次已读文章和广告。
+
+### macOS
+
+手动启动模拟器和手机阅读需要 Python 3.9 或以上版本（只用标准库）、Android SDK Platform-Tools 和 Android Emulator。SDK 路径按 `ANDROID_HOME`、`ANDROID_SDK_ROOT`、`~/Library/Android/sdk` 的顺序查找。网页任务无需这些依赖。
+
+#### 手动启动模拟器
+
+在 Finder 中双击仓库根目录的 **启动模拟器.command**，或在终端运行 `bash rewards.sh emulator`。如果目标设备已在运行，命令会复用它。看到「模拟器已就绪」后可以关闭终端。这个命令无需安装必应或 ego，不会执行任务或改动定时配置。
+
+有多台设备时，可以先列出设备，再用实际名称替换下面的 `Pixel_7_API_33`。
+
+```bash
+"${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}/emulator/emulator" -list-avds
+bash rewards.sh emulator Pixel_7_API_33   # 启动成功后记住这台设备
+bash rewards.sh emulator                  # 下次直接打开
+```
+
+手动启动时依次采用命令行指定的设备、`PHONE_AVD`、上次手动指定的设备名。设备名只保存在本机的 `ego-script/logs/emulator-avd`，不影响手机阅读或定时任务。没有指定设备时，默认复用唯一运行中的模拟器，或启动唯一已配置的设备。
+
+#### 手机阅读
+
+有多台候选设备时，用 `PHONE_AVD` 指定要阅读的设备。
+
+```bash
+bash rewards.sh phone --dry-run    # 手动打开必应首页后检查识别结果，不开机、不点击、不记为已完成
+PHONE_AVD=Pixel_7_API_33 bash rewards.sh phone 10
+PHONE_AVD=Pixel_7_API_33 PHONE_MINUTES=15 bash rewards.sh run
+```
+
+只读检查只识别当前屏幕。如果显示 0 篇，请确认在必应主页，并向下浏览到露出文章标题和来源的位置。正式运行时脚本会自行滚动查找。中国版首页会分别显示标题和来源，脚本按标题定位，并排除带有视频或广告标识的卡片。
+
+在 Apple 芯片 Mac、Pixel 7 API 33 模拟器和微软必应 32.6.2110003560 上，曾用 `phone 1` 实测打开 1 篇并返回主页，Rewards 的「阅读以赚取」进度从 0/30 变为 3/30。实际积分以 App 为准。
+
+要让每天的任务也包含手机阅读，在安装时设置环境变量。安装会覆盖原定时配置，并保存当时的 SDK 路径、设备名、阅读时长以及 `RETRY_TIMES`、`RETRY_WAIT`。只改终端环境变量不会改变已安装的任务。
+
+```bash
+PHONE_AVD=Pixel_7_API_33 PHONE_MINUTES=15 bash rewards.sh install 09:00
+# 恢复仅执行网页任务时运行 PHONE_MINUTES=0 bash rewards.sh install 09:00
+```
+
+### Windows
+
+需要 PowerShell。adb 默认从 `ANDROID_HOME` 找，没装 SDK 时跳过手机阅读。没有运行中的模拟器时默认启动第一个，也可用 `-Avd 名称` 指定。之前注册的 Windows 任务限时 30 分钟，重新 `bash rewards.sh install 时间` 可更新为 90 分钟。
 
 ```powershell
 .\android-emulator\bing-read.ps1 -DryRun       # 只列出当前屏幕识别到的文章，不点击
@@ -144,13 +190,23 @@ powershell -ExecutionPolicy Bypass -File .\edge-browse\edge-browse.ps1 -Minutes 
 & "$env:ANDROID_HOME\emulator\emulator.exe" -avd Pixel_8_API_35   # 启动
 ```
 
-脚本逐篇打开首页文章、下滑、返回，跳过广告卡片。实测过一次 30 分钟运行，打开了 31 篇；是否计分尚未验证。
+Windows 版实测过一次 30 分钟运行，打开了 31 篇，未验证计分。
 
 ## 测试
+
+离线测试不登录、不点击真实任务、不修改系统定时配置。
+
+```bash
+python3 -B test/test_macos.py     # 手动启动、模拟器选择、屏幕识别、失败清理、重试和临时 plist
+node test/web-check.mjs           # 多语言自检、空页面、登录跳转和断网
+node test/load-background.mjs     # 加载扩展后台脚本
+```
+
+以下测试使用 ego 浏览器，其中第一条会实际点击任务。
 
 ```bash
 ego-browser nodejs -e "await import('file:///<仓库路径>/test/page-functions.mjs')"   # 注意：会真的点击未完成任务
 ego-browser nodejs -e "await import('file:///<仓库路径>/test/load-background.mjs')"  # 只检查扩展 background.js 能否加载
 ```
 
-页面结构按繁体中文界面（zh-TW）编写并实际使用；简体和英文按文案做了匹配，但没有在真实页面上验证过；Rewards 改版后可能需要更新 `ego-script/rewards-auto.mjs`（以及扩展的 `extension/tasks.js`）里的选择器。
+繁体中文界面（zh-TW）已有实际运行记录。简体中文界面（zh-Hans）在 macOS 上验证了只读自检，英文只做了离线匹配测试。Rewards 改版后可能需要更新 `ego-script/rewards-auto.mjs` 和扩展 `extension/tasks.js` 里的选择器。

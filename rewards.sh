@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # ms-rewards-autopilot：Windows（Git Bash）和 macOS 通用的入口脚本
 #
-#   bash rewards.sh run              跑一次：网页任务 + 手机阅读（日志写到 ego-script/logs/）
-#   bash rewards.sh phone [分钟]     只跑手机阅读（仅 Windows，默认 15 分钟）
+#   bash rewards.sh check            只读检查网页，不点击任务，不启动模拟器
+#   bash rewards.sh run              跑一次网页任务（macOS 默认关闭手机阅读）
+#   bash rewards.sh emulator [设备名] 仅启动安卓模拟器并保持打开（macOS）
+#   bash rewards.sh phone [分钟]     只跑手机阅读（默认 15 分钟，macOS 可传 --dry-run）
 #   bash rewards.sh install [HH:MM]  注册每天定时运行，默认 09:00
 #                                    Windows：任务计划程序（每天定时 + 登录后 10 分钟；错过会补跑）
 #                                    macOS  ：launchd（每天定时；睡眠错过会在唤醒后补跑）
 #   bash rewards.sh uninstall        删除定时任务
 #   bash rewards.sh status           查看定时任务状态和最近一次自检结果
 #
-# 前提：已安装 ego lite（ego-browser 命令），并已在 ego 浏览器里登录 rewards.bing.com
+# 网页任务需要安装 ego lite（ego-browser 命令），并在 ego 浏览器里登录 rewards.bing.com
 set -u
 # 从计划任务 / launchd 启动时 PATH 很短：确保 uname、sed、tee 等基础命令可用
-PATH="/usr/bin:/bin:$PATH"
+PATH="/usr/bin:/bin:${PATH:-}"
 
 # 在 Windows 的 PowerShell 里敲 bash，打开的常常是 WSL 而不是 Git Bash。
 # ego-browser 是 Windows 程序，这里检测到 WSL 就转交给 Git Bash 执行。
@@ -50,6 +52,7 @@ find_ego() {
   if [ -n "$p" ]; then echo "$p"; return; fi
   # 定时任务里的 PATH 可能很短，再试常见安装位置
   for p in "$HOME/.local/bin/ego-browser" \
+           "$HOME/.local/share/ego/active_version_dir/Helpers/ego-browser" \
            "$HOME/.local/share/ego/active_version_dir/ego-browser" \
            "$HOME/.local/share/ego/active_version_dir/ego-browser.exe" \
            /usr/local/bin/ego-browser /opt/homebrew/bin/ego-browser; do
@@ -57,11 +60,16 @@ find_ego() {
   done
 }
 
-# 把本地路径转成 file:// URL（Windows 用 D:/... 形式，空格转义）
+# 生成嵌入 JS 单引号字符串的 file URL，避免目录名中的 #、? 或引号被当成语法。
 file_url() {
   local p="$1"
   if [ "$OS" = win ]; then p="/$(cygpath -m "$p")"; fi
-  printf 'file://%s' "$(printf '%s' "$p" | sed 's/ /%20/g')"
+  p="${p//%/%25}"
+  p="${p//\'/%27}"
+  p="${p//\\/%5C}"
+  p="${p//\#/%23}"
+  p="${p//\?/%3F}"
+  printf 'file://%s' "${p// /%20}"
 }
 
 xml_escape() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'; }
@@ -74,10 +82,26 @@ parse_time() {
 }
 
 # ---------------- run ----------------
+cmd_check() {
+  local ego
+  ego="$(find_ego)"
+  [ -n "$ego" ] || die "找不到 ego-browser 命令，请先安装 ego lite 并完成首次引导"
+  "$ego" nodejs -e "await import('$(file_url "$CORE")?check')"
+}
+
+non_negative() {
+  [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -ge 0 ] 2>/dev/null
+}
+
+validate_retry() {
+  non_negative "${RETRY_TIMES:-3}" && [ "${RETRY_TIMES:-3}" -gt 0 ] || die "RETRY_TIMES 应为正整数"
+  non_negative "${RETRY_WAIT:-300}" || die "RETRY_WAIT 应为非负整数秒"
+}
+
 # 跑网页任务；断网等原因失败时隔几分钟重试。已完成的任务会被跳过，重跑不会重复点。
 web_run() {   # $1=ego-browser $2=日志
   local tries="${RETRY_TIMES:-3}" wait="${RETRY_WAIT:-300}" n=1 out rc
-  out="$(mktemp)"
+  out="$(mktemp)" || die "无法创建临时日志"
   while :; do
     "$1" nodejs -e "await import('$(file_url "$CORE")')" 2>&1 | tee "$out" | tee -a "$2"
     rc="${PIPESTATUS[0]}"
@@ -99,7 +123,8 @@ web_run() {   # $1=ego-browser $2=日志
 }
 
 cmd_run() {
-  mkdir -p "$LOG_DIR"
+  validate_retry
+  mkdir -p "$LOG_DIR" || die "无法创建日志目录：$LOG_DIR"
   find "$LOG_DIR" -name '*.log' -mtime +30 -delete 2>/dev/null || true
   local log="$LOG_DIR/$(date +%Y%m%d-%H%M).log" ego rc
   ego="$(find_ego)"
@@ -116,29 +141,66 @@ cmd_run() {
   return "$rc"
 }
 
-# ---------------- 手机阅读（Windows 安卓模拟器）----------------
+# ---------------- 手机阅读（安卓模拟器）----------------
 PHONE_SCRIPT="$ROOT/android-emulator/bing-read.ps1"
 PHONE_MARK="$LOG_DIR/phone-last-run"      # 记录最近一次成功的日期
 
-phone_read() {   # $1=分钟 $2=日志
-  local sdk="${ANDROID_HOME:-D:/AndroidSDK}"
-  if [ ! -f "$(cygpath -u "$sdk")/platform-tools/adb.exe" ]; then
-    echo "手机阅读: 跳过（没有找到 Android SDK）" | tee -a "$2"
-    return 0
+mac_android() {
+  local python
+  for python in /opt/homebrew/bin/python3 /usr/local/bin/python3 "$(command -v python3 || true)"; do
+    if [ -x "$python" ]; then
+      "$python" -u "$ROOT/android-emulator/bing_read.py" "$1"
+      return $?
+    fi
+  done
+  echo "安卓模拟器命令需要 Python 3，请先安装 Python 3" >&2
+  return 1
+}
+
+cmd_emulator() {
+  [ "$OS" = mac ] || die "emulator 命令目前仅支持 macOS"
+  [ "$#" -le 1 ] || die "用法：bash rewards.sh emulator [设备名]"
+  local saved="$LOG_DIR/emulator-avd" name="${1:-${PHONE_AVD:-}}"
+  if [ -z "$name" ] && [ -s "$saved" ]; then
+    IFS= read -r name < "$saved"
   fi
-  echo "===== 手机阅读（$1 分钟）=====" | tee -a "$2"
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \
-    "[Console]::OutputEncoding = [Text.Encoding]::UTF8; & '$(cygpath -w "$PHONE_SCRIPT")' -Minutes $1 -CloseEmulator" \
-    2>&1 | tee -a "$2"
-  [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "⚠️ 手机阅读失败" | tee -a "$2"; return 1; }
+  PHONE_AVD="$name" mac_android --start-only || return 1
+  # 只记住手动指定且成功启动的设备，不影响 phone、run 或定时任务。
+  if [ -n "${1:-}" ]; then
+    mkdir -p "$LOG_DIR" && printf '%s\n' "$1" > "$saved" || echo "无法保存默认设备名" >&2
+  fi
+}
+
+phone_read() {   # $1=分钟 $2=日志
+  local sdk rc
+  if [ "$OS" = mac ]; then
+    mac_android "$1" 2>&1 | tee -a "$2"
+    rc="${PIPESTATUS[0]}"
+  else
+    sdk="${ANDROID_HOME:-D:/AndroidSDK}"
+    if [ ! -f "$(cygpath -u "$sdk")/platform-tools/adb.exe" ]; then
+      echo "手机阅读: 跳过（没有找到 Android SDK）" | tee -a "$2"
+      return 0
+    fi
+    echo "===== 手机阅读（$1 分钟）=====" | tee -a "$2"
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \
+      "[Console]::OutputEncoding = [Text.Encoding]::UTF8; & '$(cygpath -w "$PHONE_SCRIPT")' -Minutes $1 -CloseEmulator" \
+      2>&1 | tee -a "$2"
+    rc="${PIPESTATUS[0]}"
+  fi
+  [ "$rc" -eq 0 ] || { echo "⚠️ 手机阅读失败" | tee -a "$2"; return 1; }
   date +%Y%m%d > "$PHONE_MARK"
 }
 
 # run 里每天只读一次：计划任务有"定时"和"登录后"两个触发器，避免重复阅读
 phone_daily() {
-  local minutes="${PHONE_MINUTES:-15}"
-  [ "$OS" = win ] || return 0
-  [[ "$minutes" =~ ^[0-9]+$ ]] || { echo "PHONE_MINUTES 必须是整数：$minutes" | tee -a "$1"; return 1; }
+  local minutes
+  case "$OS" in
+    win) minutes="${PHONE_MINUTES:-15}" ;;
+    mac) minutes="${PHONE_MINUTES:-0}" ;;   # 不改变已安装的网页定时任务
+    *) return 0 ;;
+  esac
+  non_negative "$minutes" || { echo "PHONE_MINUTES 应为非负整数" | tee -a "$1"; return 1; }
   [ "$minutes" -gt 0 ] || return 0
   if [ "$(cat "$PHONE_MARK" 2>/dev/null)" = "$(date +%Y%m%d)" ]; then
     echo "手机阅读: 今天已跑过，跳过（想再跑：bash rewards.sh phone）" | tee -a "$1"
@@ -149,9 +211,14 @@ phone_daily() {
 
 cmd_phone() {
   local minutes="${1:-15}"
-  [ "$OS" = win ] || die "手机阅读目前只支持 Windows"
-  [[ "$minutes" =~ ^[1-9][0-9]*$ ]] || die "分钟数应为正整数，例如 bash rewards.sh phone 15"
-  mkdir -p "$LOG_DIR"
+  [ "$OS" = win ] || [ "$OS" = mac ] || die "手机阅读目前只支持 Windows 和 macOS"
+  [ "$#" -le 1 ] || die "用法：bash rewards.sh phone [分钟]（macOS 也可用 phone --dry-run）"
+  if [ "$OS" = mac ] && [ "$minutes" = --dry-run ]; then
+    mac_android --dry-run
+    return $?
+  fi
+  non_negative "$minutes" && [ "$minutes" -gt 0 ] || die "分钟数应为正整数，例如 bash rewards.sh phone 15"
+  mkdir -p "$LOG_DIR" || die "无法创建日志目录：$LOG_DIR"
   phone_read "$minutes" "$LOG_DIR/phone-$(date +%Y%m%d-%H%M).log"
 }
 
@@ -227,6 +294,8 @@ win_status() {
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 mac_install() {
   local ego domain="gui/$(id -u)"
+  validate_retry
+  non_negative "${PHONE_MINUTES:-0}" || die "PHONE_MINUTES 应为非负整数"
   ego="$(find_ego)"
   [ -n "$ego" ] || die "找不到 ego-browser 命令，请先安装 ego lite 并完成首次引导（通常装在 ~/.local/bin）"
   chmod +x "$ROOT/rewards.sh" 2>/dev/null || true
@@ -248,6 +317,11 @@ mac_install() {
     <key>EGO_BROWSER</key><string>$(xml_escape "$ego")</string>
     <key>PATH</key><string>$(xml_escape "$(dirname "$ego")"):/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     <key>LANG</key><string>en_US.UTF-8</string>
+    <key>RETRY_TIMES</key><string>${RETRY_TIMES:-3}</string>
+    <key>RETRY_WAIT</key><string>${RETRY_WAIT:-300}</string>
+    <key>PHONE_MINUTES</key><string>${PHONE_MINUTES:-0}</string>
+    <key>ANDROID_HOME</key><string>$(xml_escape "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}")</string>
+    <key>PHONE_AVD</key><string>$(xml_escape "${PHONE_AVD:-}")</string>
   </dict>
   <key>StartCalendarInterval</key>
   <dict>
@@ -273,7 +347,7 @@ mac_uninstall() {
 mac_status() {
   if [ -f "$PLIST" ] && launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
     echo "定时任务: 已注册 ($PLIST)"
-    launchctl print "gui/$(id -u)/$LABEL" 2>/dev/null | grep -E 'state =|last exit code' | sed 's/^[[:space:]]*/  /'
+    launchctl print "gui/$(id -u)/$LABEL" 2>/dev/null | awk '/^\t(state|last exit code) =/ {sub(/^\t/, "  "); print}'
   else
     echo "未注册定时任务"
   fi
@@ -285,13 +359,20 @@ last_check() {
   last="$(ls -t "$LOG_DIR"/2*.log 2>/dev/null | head -1)"
   [ -n "$last" ] || { echo "还没有运行日志"; return; }
   echo "最近一次日志：$last"
-  sed -n '/===== 自检 =====/,$p' "$last"
+  if grep -q '===== 自检 =====' "$last"; then
+    sed -n '/===== 自检 =====/,$p' "$last"
+  else
+    echo "未完成自检，最近的运行信息："
+    grep -vE '^[[:space:]]+at |^\[ego-browser:notice\]' "$last" | tail -5
+  fi
 }
 
 cmd="${1:-help}"
 case "$cmd" in
+  check) cmd_check ;;
   run) cmd_run ;;
-  phone) cmd_phone "${2:-15}" ;;
+  emulator) cmd_emulator "${@:2}" ;;
+  phone) cmd_phone "${@:2}" ;;
   install)
     parse_time "${2:-09:00}"
     case "$OS" in win) win_install ;; mac) mac_install ;; *) die "定时任务目前只支持 Windows 和 macOS；Linux 可用 cron 定时执行：bash $ROOT/rewards.sh run" ;; esac ;;
@@ -301,5 +382,5 @@ case "$cmd" in
     case "$OS" in win) win_status ;; mac) mac_status ;; *) echo "当前系统没有内置定时任务" ;; esac
     last_check ;;
   *)
-    sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
 esac

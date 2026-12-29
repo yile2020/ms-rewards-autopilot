@@ -13,7 +13,7 @@ export function readPoints() {
 
 /** 读取"今天的點數" */
 export function readTodayPoints() {
-  const label = [...document.querySelectorAll("p")].find((p) => /^(今天的點數|今天的积分|今天的点数|Today's points)$/i.test(p.textContent.trim()));
+  const label = [...document.querySelectorAll("p")].find((p) => /^((?:今天的|今日)(?:點數|积分|点数|積分)|Today['’]s points)$/i.test(p.textContent.trim()));
   const box = label?.closest("button") || label?.closest("a") || label?.parentElement?.parentElement;
   const m = box?.innerText.replace(label.textContent, "").match(/\d[\d,]*/);
   return m ? Number(m[0].replace(/,/g, "")) : null;
