@@ -120,14 +120,21 @@ powershell -ExecutionPolicy Bypass -File .\edge-browse\edge-browse.ps1 -Minutes 
 
 ## 安卓模拟器里读必应文章（Windows，实验性）
 
-前提：安卓模拟器已启动（`adb devices` 能看到），里面装了必应 App 并登录了 Rewards 账号。需要 PowerShell；adb 默认从 `ANDROID_HOME` 找。
+前提：已用 Android Studio 建好虚拟设备，里面装了必应 App 并登录了 Rewards 账号。模拟器没开时脚本会自动启动它（默认取第一个虚拟设备，可用 `-Avd 名称` 指定），已经开着就直接用。需要 PowerShell；adb 默认从 `ANDROID_HOME` 找。
 
 ```powershell
 .\android-emulator\bing-read.ps1 -DryRun       # 只列出当前屏幕识别到的文章，不点击
 .\android-emulator\bing-read.ps1 -Minutes 10   # 默认 30 分钟
 ```
 
-脚本逐篇打开首页文章、下滑、返回，跳过广告卡片。目前只验证过 `-DryRun` 的识别，点开、下滑、返回以及是否计分尚未验证。
+只想单独启动模拟器：
+
+```powershell
+& "$env:ANDROID_HOME\emulator\emulator.exe" -list-avds        # 查看虚拟设备名
+& "$env:ANDROID_HOME\emulator\emulator.exe" -avd Pixel_8_API_35   # 启动
+```
+
+脚本逐篇打开首页文章、下滑、返回，跳过广告卡片。实测过一次 30 分钟运行，打开了 31 篇；是否计分尚未验证。
 
 ## 测试
 
