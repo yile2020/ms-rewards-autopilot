@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # ms-rewards-autopilot：Windows（Git Bash）和 macOS 通用的入口脚本
 #
-#   bash rewards.sh run              跑一次（日志写到 ego-script/logs/）
+#   bash rewards.sh run              跑一次：网页任务 + 手机阅读（日志写到 ego-script/logs/）
+#   bash rewards.sh phone [分钟]     只跑手机阅读（仅 Windows，默认 15 分钟）
 #   bash rewards.sh install [HH:MM]  注册每天定时运行，默认 09:00
 #                                    Windows：任务计划程序（每天定时 + 登录后 10 分钟；错过会补跑）
 #                                    macOS  ：launchd（每天定时；睡眠错过会在唤醒后补跑）
@@ -76,16 +77,58 @@ parse_time() {
 cmd_run() {
   mkdir -p "$LOG_DIR"
   find "$LOG_DIR" -name '*.log' -mtime +30 -delete 2>/dev/null || true
-  local log="$LOG_DIR/$(date +%Y%m%d-%H%M).log" ego
+  local log="$LOG_DIR/$(date +%Y%m%d-%H%M).log" ego rc
   ego="$(find_ego)"
   if [ -z "$ego" ]; then
     echo "$(date +%H:%M:%S) 找不到 ego-browser 命令，请先安装 ego lite 并完成首次引导" | tee -a "$log"
-    exit 1
+    rc=1
+  else
+    "$ego" nodejs -e "await import('$(file_url "$CORE")')" 2>&1 | tee -a "$log"
+    rc="${PIPESTATUS[0]}"
   fi
-  "$ego" nodejs -e "await import('$(file_url "$CORE")')" 2>&1 | tee -a "$log"
-  local rc="${PIPESTATUS[0]}"
+  # 网页部分失败也照样跑手机部分，两边互不影响
+  phone_daily "$log" || rc=1
   echo "日志：$log"
   return "$rc"
+}
+
+# ---------------- 手机阅读（Windows 安卓模拟器）----------------
+PHONE_SCRIPT="$ROOT/android-emulator/bing-read.ps1"
+PHONE_MARK="$LOG_DIR/phone-last-run"      # 记录最近一次成功的日期
+
+phone_read() {   # $1=分钟 $2=日志
+  local sdk="${ANDROID_HOME:-D:/AndroidSDK}"
+  if [ ! -f "$(cygpath -u "$sdk")/platform-tools/adb.exe" ]; then
+    echo "手机阅读: 跳过（没有找到 Android SDK）" | tee -a "$2"
+    return 0
+  fi
+  echo "===== 手机阅读（$1 分钟）=====" | tee -a "$2"
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \
+    "[Console]::OutputEncoding = [Text.Encoding]::UTF8; & '$(cygpath -w "$PHONE_SCRIPT")' -Minutes $1 -CloseEmulator" \
+    2>&1 | tee -a "$2"
+  [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "⚠️ 手机阅读失败" | tee -a "$2"; return 1; }
+  date +%Y%m%d > "$PHONE_MARK"
+}
+
+# run 里每天只读一次：计划任务有"定时"和"登录后"两个触发器，避免重复阅读
+phone_daily() {
+  local minutes="${PHONE_MINUTES:-15}"
+  [ "$OS" = win ] || return 0
+  [[ "$minutes" =~ ^[0-9]+$ ]] || { echo "PHONE_MINUTES 必须是整数：$minutes" | tee -a "$1"; return 1; }
+  [ "$minutes" -gt 0 ] || return 0
+  if [ "$(cat "$PHONE_MARK" 2>/dev/null)" = "$(date +%Y%m%d)" ]; then
+    echo "手机阅读: 今天已跑过，跳过（想再跑：bash rewards.sh phone）" | tee -a "$1"
+    return 0
+  fi
+  phone_read "$minutes" "$1"
+}
+
+cmd_phone() {
+  local minutes="${1:-15}"
+  [ "$OS" = win ] || die "手机阅读目前只支持 Windows"
+  [[ "$minutes" =~ ^[1-9][0-9]*$ ]] || die "分钟数应为正整数，例如 bash rewards.sh phone 15"
+  mkdir -p "$LOG_DIR"
+  phone_read "$minutes" "$LOG_DIR/phone-$(date +%Y%m%d-%H%M).log"
 }
 
 # ---------------- Windows ----------------
@@ -129,7 +172,7 @@ win_install() {
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <StartWhenAvailable>true</StartWhenAvailable>
-    <ExecutionTimeLimit>PT30M</ExecutionTimeLimit>
+    <ExecutionTimeLimit>PT1H30M</ExecutionTimeLimit>
     <Enabled>true</Enabled>
   </Settings>
   <Actions Context="Author">
@@ -224,6 +267,7 @@ last_check() {
 cmd="${1:-help}"
 case "$cmd" in
   run) cmd_run ;;
+  phone) cmd_phone "${2:-15}" ;;
   install)
     parse_time "${2:-09:00}"
     case "$OS" in win) win_install ;; mac) mac_install ;; *) die "定时任务目前只支持 Windows 和 macOS；Linux 可用 cron 定时执行：bash $ROOT/rewards.sh run" ;; esac ;;
@@ -233,5 +277,5 @@ case "$cmd" in
     case "$OS" in win) win_status ;; mac) mac_status ;; *) echo "当前系统没有内置定时任务" ;; esac
     last_check ;;
   *)
-    sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
 esac

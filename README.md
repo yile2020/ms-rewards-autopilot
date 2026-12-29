@@ -14,7 +14,8 @@ cd ms-rewards-autopilot          # Windows 例：cd D:\CODE\ms-rewards-autopilot
 
 | 想做什么 | 命令（Windows PowerShell / Git Bash / macOS 终端都一样） |
 | --- | --- |
-| 跑一次，看着它做 | `bash rewards.sh run` |
+| 跑一次（网页任务 + 手机阅读），看着它做 | `bash rewards.sh run` |
+| 只跑手机阅读 | `bash rewards.sh phone`（默认 15 分钟，`phone 30` 改时长） |
 | 设成每天 9 点自动跑 | `bash rewards.sh install 09:00` |
 | 改成每天 8 点 | `bash rewards.sh install 08:00`（重新 install 会覆盖原来的时间） |
 | 看定时任务状态 + 上次跑得怎么样 | `bash rewards.sh status` |
@@ -90,7 +91,7 @@ GitHub 上类似项目（如 TheNetsky/Microsoft-Rewards-Script、charlesbel/Mic
 ## 目录
 
 ```
-rewards.sh                入口脚本（Windows Git Bash / macOS 通用）：run / install / uninstall / status
+rewards.sh                入口脚本（Windows Git Bash / macOS 通用）：run / phone / install / uninstall / status
 ego-script/
   rewards-auto.mjs        核心逻辑，在 ego-browser 自带的 Node.js 里运行（与操作系统无关）
   logs/                   运行日志
@@ -119,6 +120,13 @@ powershell -ExecutionPolicy Bypass -File .\edge-browse\edge-browse.ps1 -Minutes 
 脚本每 5 分钟在 Edge 里打开一个网站，每 60 秒把 Edge 切到前台滚动一下。运行期间尽量不要操作电脑。是否被 Rewards 计入尚未验证。
 
 ## 安卓模拟器里读必应文章（Windows，实验性）
+
+`bash rewards.sh run` 做完网页任务后会自动接着跑这部分，定时任务也一样：
+
+- 每天只跑一次，默认 15 分钟；用环境变量 `PHONE_MINUTES` 改时长，设为 `0` 关闭。
+- 模拟器如果是脚本启动的，读完会自动关掉；本来就开着的不动。
+- 只操作模拟器，不碰 USB 连接的真机；没装 Android SDK 的电脑会自动跳过。
+- 之前注册过定时任务的，请重新 `bash rewards.sh install 时间` 一次：旧任务限时 30 分钟，新的是 90 分钟。
 
 前提：已用 Android Studio 建好虚拟设备，里面装了必应 App 并登录了 Rewards 账号。模拟器没开时脚本会自动启动它（默认取第一个虚拟设备，可用 `-Avd 名称` 指定），已经开着就直接用。需要 PowerShell；adb 默认从 `ANDROID_HOME` 找。
 

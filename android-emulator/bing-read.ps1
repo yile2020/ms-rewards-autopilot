@@ -6,7 +6,8 @@
 param(
     [int]$Minutes = 30,
     [switch]$DryRun,
-    [string]$Avd          # 虚拟设备名，默认取第一个
+    [string]$Avd,         # 虚拟设备名，默认取第一个
+    [switch]$CloseEmulator # 结束后关闭模拟器（仅当它是本脚本启动的）
 )
 
 $adb = if ($env:ANDROID_HOME) { Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe' } else { 'D:\AndroidSDK\platform-tools\adb.exe' }
@@ -45,17 +46,25 @@ function Test-BingFront {
 
 # 没有设备就启动模拟器，并等它开机完成
 function Start-EmulatorIfNeeded {
-    if ((& $adb devices) -match '\t(device|offline)$') {
-        if ((& $adb devices) -match '\tdevice$') { return }
-    } else {
+    # 只认模拟器，不操作通过 USB 连接的真机
+    $line = (& $adb devices) -match '^emulator-\d+\t' | Select-Object -First 1
+    if (-not $line) {
         $emulator = Join-Path (Split-Path (Split-Path $adb)) 'emulator\emulator.exe'
         $name = if ($Avd) { $Avd } else { & $emulator -list-avds | Where-Object { $_ -and $_ -notmatch '^(INFO|WARNING)' } | Select-Object -First 1 }
         if (-not $name) { throw '没有找到任何虚拟设备，请先在 Android Studio 里创建一个。' }
         Write-Host "正在启动模拟器 $name ..."
         Start-Process $emulator -ArgumentList '-avd', $name -WindowStyle Minimized
+        $script:startedEmulator = $true
     }
 
     $deadline = (Get-Date).AddMinutes(4)
+    while (-not $line) {
+        if ((Get-Date) -gt $deadline) { throw '模拟器 4 分钟内没有连上 adb。' }
+        Start-Sleep 3
+        $line = (& $adb devices) -match '^emulator-\d+\t' | Select-Object -First 1
+    }
+    $env:ANDROID_SERIAL = ($line -split "`t")[0]   # 之后所有 adb 命令都只发给它
+    if ("$(& $adb shell getprop sys.boot_completed 2>$null)".Trim() -eq '1') { return }
     while ("$(& $adb shell getprop sys.boot_completed 2>$null)".Trim() -ne '1') {
         if ((Get-Date) -gt $deadline) { throw '模拟器 4 分钟内没有开机完成。' }
         Start-Sleep 5
@@ -63,6 +72,7 @@ function Start-EmulatorIfNeeded {
     Start-Sleep 10   # 开机后桌面还要几秒才稳定
 }
 
+$startedEmulator = $false
 Start-EmulatorIfNeeded
 
 if ($DryRun) {
@@ -70,7 +80,9 @@ if ($DryRun) {
     return
 }
 
-& $adb shell monkey -p $package -c android.intent.category.LAUNCHER 1 | Out-Null
+& $adb shell input keyevent 224      # 点亮屏幕
+& $adb shell wm dismiss-keyguard
+& $adb shell monkey -p $package -c android.intent.category.LAUNCHER 1 2>$null | Out-Null
 Start-Sleep 5
 & $adb shell input tap 233 2262   # 底部"主页"
 Start-Sleep 3
@@ -100,3 +112,5 @@ while ((Get-Date) -lt $end) {
 }
 
 Write-Host "结束，共打开 $($seen.Count) 篇。"
+if ($CloseEmulator -and $startedEmulator) { & $adb emu kill | Out-Null }
+if ($seen.Count -eq 0) { throw '一篇文章都没打开。' }

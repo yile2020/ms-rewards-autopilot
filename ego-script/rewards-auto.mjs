@@ -1,6 +1,6 @@
 // Microsoft Rewards 每日任务自动点击（ego-browser 运行）
 // 用法 (PowerShell):
-//   ego-browser nodejs -e "await import('file:///<仓库路径>/ego-script/rewards-auto.mjs')"   （通常直接运行 run.ps1 即可）
+//   ego-browser nodejs -e "await import('file:///<仓库路径>/ego-script/rewards-auto.mjs')"   （通常直接运行 bash rewards.sh run 即可）
 // 原理：在已登录的 ego-browser 里打开 rewards.bing.com/earn，
 //       把所有带 "+N" 点数、未完成、未锁定的卡片逐个点开（点开即记为完成），再关掉弹出的标签页。
 
@@ -63,6 +63,11 @@ async function markNextCard(skip) {
 }
 
 await openEarn();
+const host = await page.evaluate(() => location.hostname);
+if (host !== "rewards.bing.com") {
+  await task.finish({ keep: [] });
+  throw new Error(`未登录 Rewards（被跳转到 ${host}），请先在 ego 浏览器里登录 https://rewards.bing.com`);
+}
 log("开始", await readStatus());
 
 const tried = [];
@@ -248,7 +253,10 @@ const check = await page.evaluate(() => {
 log("结束", await readStatus());
 log("===== 自检 =====");
 log(`今天的点数: ${check.today}`);
-log(`${check.cardsLeft.length ? "⚠️" : "✅"} 繼續賺取卡片: 已完成 ${check.cardsDone} 个` +
+// 一张卡片都没读到，多半是没登录或页面改版，不能算完成
+const noCards = !check.cardsDone && !check.cardsLeft.length;
+log(`${check.cardsLeft.length || noCards ? "⚠️" : "✅"} 繼續賺取卡片: 已完成 ${check.cardsDone} 个` +
+  (noCards ? "（没有读到任何卡片，请检查登录状态或页面是否改版）" : "") +
   (check.cardsLeft.length ? `，未完成 ${check.cardsLeft.length} 个: ${check.cardsLeft.join(" | ")}` : ""));
 for (const s of check.streaks) {
   // App 签到需要手机，脚本做不了，不算问题
