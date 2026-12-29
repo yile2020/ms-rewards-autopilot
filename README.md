@@ -24,6 +24,7 @@ cd ms-rewards-autopilot          # Windows 例：cd D:\CODE\ms-rewards-autopilot
 | 看帮助 | `bash rewards.sh` |
 
 - 日志在 `ego-script/logs/`，文件名是运行时间（如 `20261202-0900.log`）。最后一段"自检"就是这次的完成情况，说明见下文[怎么判断跑得好不好](#怎么判断跑得好不好)。
+- 网页任务失败（例如断网）会隔 5 分钟重试，最多共 3 次；可用环境变量 `RETRY_TIMES`、`RETRY_WAIT`（秒）调整。没登录时不重试。
 - 第一次在新电脑上用，先看下面的"快速开始"。
 
 ## 快速开始

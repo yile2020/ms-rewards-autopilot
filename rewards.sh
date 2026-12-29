@@ -74,6 +74,30 @@ parse_time() {
 }
 
 # ---------------- run ----------------
+# 跑网页任务；断网等原因失败时隔几分钟重试。已完成的任务会被跳过，重跑不会重复点。
+web_run() {   # $1=ego-browser $2=日志
+  local tries="${RETRY_TIMES:-3}" wait="${RETRY_WAIT:-300}" n=1 out rc
+  out="$(mktemp)"
+  while :; do
+    "$1" nodejs -e "await import('$(file_url "$CORE")')" 2>&1 | tee "$out" | tee -a "$2"
+    rc="${PIPESTATUS[0]}"
+    # 没输出自检说明中途退出了，不管退出码是多少都算失败
+    grep -q '===== 自检 =====' "$out" || [ "$rc" -ne 0 ] || rc=1
+    [ "$rc" -ne 0 ] || break
+    if grep -q '未登录 Rewards' "$out"; then
+      echo "⚠️ 需要先登录，不重试" | tee -a "$2"; break
+    fi
+    if [ "$n" -ge "$tries" ]; then
+      echo "⚠️ 网页任务失败，已尝试 $n 次" | tee -a "$2"; break
+    fi
+    n=$((n + 1))
+    echo "$(date +%H:%M:%S) 网页任务失败，$wait 秒后进行第 $n/$tries 次尝试" | tee -a "$2"
+    sleep "$wait"
+  done
+  rm -f "$out"
+  return "$rc"
+}
+
 cmd_run() {
   mkdir -p "$LOG_DIR"
   find "$LOG_DIR" -name '*.log' -mtime +30 -delete 2>/dev/null || true
@@ -83,8 +107,8 @@ cmd_run() {
     echo "$(date +%H:%M:%S) 找不到 ego-browser 命令，请先安装 ego lite 并完成首次引导" | tee -a "$log"
     rc=1
   else
-    "$ego" nodejs -e "await import('$(file_url "$CORE")')" 2>&1 | tee -a "$log"
-    rc="${PIPESTATUS[0]}"
+    web_run "$ego" "$log"
+    rc=$?
   fi
   # 网页部分失败也照样跑手机部分，两边互不影响
   phone_daily "$log" || rc=1
