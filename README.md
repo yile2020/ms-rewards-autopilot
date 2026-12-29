@@ -96,6 +96,7 @@ ego-script/
   logs/                   运行日志
 extension/                浏览器扩展版（实验性，仅 Chrome，见下）
 edge-browse/              Windows：在本地 Edge 里"浏览"30 分钟，用于 Edge 瀏覽連續達標
+android-emulator/         Windows：在安卓模拟器的必应 App 里浏览文章
 test/                     用 ego-browser 在真实页面上测试扩展的页面函数
 ```
 
@@ -116,6 +117,17 @@ powershell -ExecutionPolicy Bypass -File .\edge-browse\edge-browse.ps1 -Minutes 
 ```
 
 脚本每 5 分钟在 Edge 里打开一个网站，每 60 秒把 Edge 切到前台滚动一下。运行期间尽量不要操作电脑。是否被 Rewards 计入尚未验证。
+
+## 安卓模拟器里读必应文章（Windows，实验性）
+
+前提：安卓模拟器已启动（`adb devices` 能看到），里面装了必应 App 并登录了 Rewards 账号。需要 PowerShell；adb 默认从 `ANDROID_HOME` 找。
+
+```powershell
+.\android-emulator\bing-read.ps1 -DryRun       # 只列出当前屏幕识别到的文章，不点击
+.\android-emulator\bing-read.ps1 -Minutes 10   # 默认 30 分钟
+```
+
+脚本逐篇打开首页文章、下滑、返回，跳过广告卡片。目前只验证过 `-DryRun` 的识别，点开、下滑、返回以及是否计分尚未验证。
 
 ## 测试
 
