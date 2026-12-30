@@ -15,7 +15,7 @@ cd ms-rewards-autopilot          # Windows 例：cd D:\CODE\ms-rewards-autopilot
 | 想做什么 | 命令 |
 | --- | --- |
 | 只检查登录和当前页面进度，不点击任务 | `bash rewards.sh check` |
-| 跑一次网页任务 | `bash rewards.sh run`（Windows 默认接着跑手机阅读，macOS 需手动开启） |
+| 跑一次 | `bash rewards.sh run`（Windows 默认只做 App 签到和阅读，设 `WEB_TASKS=1` 才做网页任务；macOS 默认只做网页任务） |
 | 只打开安卓模拟器（macOS） | `bash rewards.sh emulator`，也可以双击仓库里的 `启动模拟器.command` |
 | 只跑手机部分（签到 + 阅读） | `bash rewards.sh phone`（默认 15 分钟，`phone 30` 改时长） |
 | 只做必应 App 签到（Windows） | `bash rewards.sh checkin` |

@@ -2,7 +2,7 @@
 # ms-rewards-autopilot：Windows（Git Bash）和 macOS 通用的入口脚本
 #
 #   bash rewards.sh check            只读检查网页，不点击任务，不启动模拟器
-#   bash rewards.sh run              跑一次网页任务（macOS 默认关闭手机阅读）
+#   bash rewards.sh run              跑一次：Windows 默认只做 App 签到和阅读，macOS 默认只做网页任务
 #   bash rewards.sh emulator [设备名] 仅启动安卓模拟器并保持打开（macOS）
 #   bash rewards.sh phone [分钟]     只跑手机阅读（默认 15 分钟，macOS 可传 --dry-run）
 #   bash rewards.sh checkin          只做必应 App 签到（Windows）
@@ -128,8 +128,13 @@ cmd_run() {
   mkdir -p "$LOG_DIR" || die "无法创建日志目录：$LOG_DIR"
   find "$LOG_DIR" -name '*.log' -mtime +30 -delete 2>/dev/null || true
   local log="$LOG_DIR/$(date +%Y%m%d-%H%M).log" ego rc
+  # Windows 上网页任务默认交给浏览器插件，WEB_TASKS=1 可重新打开
+  local web="${WEB_TASKS:-1}"
+  [ "$OS" = win ] && web="${WEB_TASKS:-0}"
   ego="$(find_ego)"
-  if [ -z "$ego" ]; then
+  if [ "$web" != 1 ]; then
+    rc=0
+  elif [ -z "$ego" ]; then
     echo "$(date +%H:%M:%S) 找不到 ego-browser 命令，请先安装 ego lite 并完成首次引导" | tee -a "$log"
     rc=1
   else
@@ -372,6 +377,8 @@ last_check() {
   echo "最近一次日志：$last"
   if grep -q '===== 自检 =====' "$last"; then
     sed -n '/===== 自检 =====/,$p' "$last"
+  elif grep -q '手机阅读' "$last"; then
+    cat "$last"
   else
     echo "未完成自检，最近的运行信息："
     grep -vE '^[[:space:]]+at |^\[ego-browser:notice\]' "$last" | tail -5
