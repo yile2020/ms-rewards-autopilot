@@ -2,10 +2,13 @@
 # 用法:  .\android-emulator\bing-read.ps1              读 30 分钟
 #        .\android-emulator\bing-read.ps1 -Minutes 10
 #        .\android-emulator\bing-read.ps1 -Avd Pixel_8_API_35    指定要启动的虚拟设备
+#        .\android-emulator\bing-read.ps1 -CheckInOnly        只签到
 #        .\android-emulator\bing-read.ps1 -DryRun      只列出当前屏幕识别到的文章，不点击
 param(
     [int]$Minutes = 30,
     [switch]$DryRun,
+    [switch]$CheckInOnly,  # 只签到，不读文章
+    [string]$ShotDir,      # 失败时把截图存到这个目录
     [string]$Avd,         # 虚拟设备名，默认取第一个
     [switch]$CloseEmulator # 结束后关闭模拟器（仅当它是本脚本启动的）
 )
@@ -67,7 +70,93 @@ function Move-Up {
     Start-Sleep 2
 }
 
+# Google Play 更新必应时会盖住整个屏幕，等它装完
+function Wait-PlayUpdate {
+    foreach ($i in 1..36) {
+        if (-not (& $adb shell dumpsys activity activities | Select-String 'topResumedActivity' | Select-String 'com.android.vending')) { return }
+        if ($i -eq 1) { Write-Host '必应正在通过 Google Play 更新，等待完成。' }
+        Start-Sleep 5
+    }
+}
+
+function Save-Shot($name) {
+    if (-not $ShotDir) { return }
+    $file = Join-Path $ShotDir "$name-$(Get-Date -Format yyyyMMdd-HHmm).png"
+    & $adb shell screencap -p /sdcard/shot.png
+    & $adb pull /sdcard/shot.png $file 2>&1 | Out-Null
+    & $adb shell rm -f /sdcard/shot.png
+    Write-Host "已保存截图：$file"
+}
+
+function Get-Center($n) {
+    if ($n.bounds -match '\[(\d+),(\d+)\]\[(\d+),(\d+)\]') {
+        [pscustomobject]@{ X = [int](([int]$Matches[1] + [int]$Matches[3]) / 2); Y = [int](([int]$Matches[2] + [int]$Matches[4]) / 2) }
+    }
+}
+
+# 从积分页读出签到状态：Done / Pending（附要点的坐标）/ Unknown
+function Get-CheckIn($nodes) {
+    # 签完后七天进度会收起，标题变成一个可展开的按钮
+    if ($nodes | Where-Object { $_.clickable -eq 'true' -and $_.'content-desc' -match '^(签入|簽入|签到|簽到|Check-?in)$' }) {
+        return [pscustomobject]@{ State = 'Done' }
+    }
+    $checked = @($nodes | Where-Object { $_.'content-desc' -eq 'checked' } | ForEach-Object { Get-Center $_ })
+    $days = @($nodes | Where-Object { $_.text -match '^(Day \d|第 ?\d ?天)$' })
+    foreach ($d in $days) {
+        $c = Get-Center $d
+        if ($checked | Where-Object { [math]::Abs($_.X - $c.X) -lt (Get-ScaledX 40) }) { continue }
+        # 第一个没打勾的就是今天；圆圈在文字上方
+        return [pscustomobject]@{ State = 'Pending'; Day = $d.text; X = $c.X; Y = $c.Y - (Get-ScaledY 74) }
+    }
+    [pscustomobject]@{ State = 'Unknown' }
+}
+
+# "阅读以赚取, …, 已赚取 3 积分(需要 30 积分)" -> "3/30"
+function Get-ReadPoints($nodes) {
+    foreach ($n in $nodes) {
+        if ($n.'content-desc' -match '^(阅读以赚取|閱讀以賺取|Read to earn)\D*(\d+)\D+(\d+)') { return "$($Matches[2])/$($Matches[3])" }
+    }
+}
+
+# 从首页进入积分页。网页内容要过几秒才能读到，所以轮询
+function Open-Rewards {
+    Open-BingHome
+    $card = Get-Screen | Where-Object { $_.'content-desc' -eq 'Rewards' } | Select-Object -First 1
+    if (-not $card) { return @() }
+    $c = Get-Center $card
+    & $adb shell input tap $c.X $c.Y
+    foreach ($i in 1..10) {
+        Start-Sleep 3
+        $nodes = Get-Screen
+        if ((Get-CheckIn $nodes).State -ne 'Unknown') { return $nodes }
+    }
+    return @()
+}
+
+# 返回是否已签到
+function Invoke-CheckIn {
+    $nodes = Open-Rewards
+    $s = Get-CheckIn $nodes
+    if ($s.State -eq 'Pending') {
+        Start-Sleep 2   # 等页面排版稳定，再取一次坐标
+        $s = Get-CheckIn (Get-Screen)
+        if ($s.State -eq 'Pending') {
+            & $adb shell input tap $s.X $s.Y
+            foreach ($i in 1..5) {
+                Start-Sleep 3
+                $nodes = Get-Screen
+                if ((Get-CheckIn $nodes).State -eq 'Done') { Write-Host "✅ App 签到成功（$($s.Day)）"; return $true }
+            }
+        }
+    }
+    if ($s.State -eq 'Done') { Write-Host '✅ App 签到: 今天已签过'; return $true }
+    Write-Host '⚠️ App 签到没有成功，请手动检查。'
+    Save-Shot 'checkin-failed'
+    return $false
+}
+
 function Open-BingHome {
+    Wait-PlayUpdate
     & $adb shell monkey -p $package -c android.intent.category.LAUNCHER 1 2>$null | Out-Null
     Start-Sleep 5
     $btn = Get-HomeButton (Get-Screen)
@@ -119,6 +208,12 @@ if ($DryRun) {
 
 & $adb shell input keyevent 224      # 点亮屏幕
 & $adb shell wm dismiss-keyguard
+$checkedIn = Invoke-CheckIn
+if ($CheckInOnly) {
+    if ($CloseEmulator -and $startedEmulator) { & $adb emu kill | Out-Null }
+    if (-not $checkedIn) { throw '签到没有成功。' }
+    return
+}
 Open-BingHome
 
 $seen = [System.Collections.Generic.HashSet[string]]::new()
@@ -136,7 +231,8 @@ while ((Get-Date) -lt $end) {
 
     $next = Get-Articles (Get-Screen) | Where-Object { -not $seen.Contains($_.Key) } | Select-Object -First 1
     if (-not $next) {
-        if (++$misses -ge 15) { Write-Warning '连续多屏找不到新文章，停止（页面布局可能变了）。'; break }
+        if (++$misses -ge 15) { Write-Warning '连续多屏找不到新文章，停止（页面布局可能变了）。'; Save-Shot 'read-failed'; break }
+        if ($misses % 5 -eq 0) { Open-BingHome; continue }   # 可能停在别的页面或被弹窗挡住
         Move-Up
         continue
     }
@@ -152,5 +248,7 @@ while ((Get-Date) -lt $end) {
 }
 
 Write-Host "结束，共打开 $($seen.Count) 篇。"
+$points = Get-ReadPoints (Open-Rewards)
+if ($points) { Write-Host "阅读积分: $points" }
 if ($CloseEmulator -and $startedEmulator) { & $adb emu kill | Out-Null }
 if ($seen.Count -eq 0) { throw '一篇文章都没打开。' }

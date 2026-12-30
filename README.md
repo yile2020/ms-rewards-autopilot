@@ -17,7 +17,8 @@ cd ms-rewards-autopilot          # Windows 例：cd D:\CODE\ms-rewards-autopilot
 | 只检查登录和当前页面进度，不点击任务 | `bash rewards.sh check` |
 | 跑一次网页任务 | `bash rewards.sh run`（Windows 默认接着跑手机阅读，macOS 需手动开启） |
 | 只打开安卓模拟器（macOS） | `bash rewards.sh emulator`，也可以双击仓库里的 `启动模拟器.command` |
-| 只跑手机阅读 | `bash rewards.sh phone`（默认 15 分钟，`phone 30` 改时长） |
+| 只跑手机部分（签到 + 阅读） | `bash rewards.sh phone`（默认 15 分钟，`phone 30` 改时长） |
+| 只做必应 App 签到（Windows） | `bash rewards.sh checkin` |
 | 设成每天 9 点自动跑 | `bash rewards.sh install 09:00` |
 | 改成每天 8 点 | `bash rewards.sh install 08:00`（重新 install 会覆盖原来的时间） |
 | 看定时任务状态 + 上次跑得怎么样 | `bash rewards.sh status` |
@@ -72,7 +73,7 @@ Windows 上这些命令在 **PowerShell 或 Git Bash** 里都能直接敲：Powe
 ✅ 繼續賺取卡片: 已完成 10 个
 ✅ Bing 搜尋連續達標: 搜尋: 1/1
 ✅ 每日設定連續達標: 活動: 3/3
-➖ Bing 應用程式連續達標: 簽到: 0/1（需手机 App，脚本不处理）
+➖ Bing 應用程式連續達標: 簽到: 0/1（网页做不了，由手机部分签到）
 ℹ️ 任务 十二月流行趨勢探索…: 1/5 工作（后续步骤通常每天解锁一步）
 ```
 
@@ -87,7 +88,7 @@ Windows 上这些命令在 **PowerShell 或 Git Bash** 里都能直接敲：Powe
 | 多步任务（quest，例如"十二月流行趨勢探索"） | 只处理带点数的；按顺序点当前可用的步骤，后续步骤一般隔 24 小时解锁，所以每天推进一步 |
 | 儀表板 | 依次打开各区块（"查看您的新儀表板"任务要求），并领取"準備好領取"的点数 |
 
-**不做的**：标"需要銀級會員"的锁定卡片；Bing App 签到（手机）；桌面奖励应用每周任务；设为默认搜索引擎；Discord / Xbox Game Pass 等需要第三方注册或付费的任务；自动刷搜索（见下）。
+**不做的**：标"需要銀級會員"的锁定卡片；Bing App 签到（macOS；Windows 由手机部分完成）；桌面奖励应用每周任务；设为默认搜索引擎；Discord / Xbox Game Pass 等需要第三方注册或付费的任务；自动刷搜索（见下）。
 
 ## 为什么不自动刷搜索
 

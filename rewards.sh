@@ -5,6 +5,7 @@
 #   bash rewards.sh run              跑一次网页任务（macOS 默认关闭手机阅读）
 #   bash rewards.sh emulator [设备名] 仅启动安卓模拟器并保持打开（macOS）
 #   bash rewards.sh phone [分钟]     只跑手机阅读（默认 15 分钟，macOS 可传 --dry-run）
+#   bash rewards.sh checkin          只做必应 App 签到（Windows）
 #   bash rewards.sh install [HH:MM]  注册每天定时运行，默认 09:00
 #                                    Windows：任务计划程序（每天定时 + 登录后 10 分钟；错过会补跑）
 #                                    macOS  ：launchd（每天定时；睡眠错过会在唤醒后补跑）
@@ -184,7 +185,7 @@ phone_read() {   # $1=分钟 $2=日志
     fi
     echo "===== 手机阅读（$1 分钟）=====" | tee -a "$2"
     powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \
-      "[Console]::OutputEncoding = [Text.Encoding]::UTF8; & '$(cygpath -w "$PHONE_SCRIPT")' -Minutes $1 -CloseEmulator" \
+      "[Console]::OutputEncoding = [Text.Encoding]::UTF8; & '$(cygpath -w "$PHONE_SCRIPT")' -Minutes $1 -CloseEmulator -ShotDir '$(cygpath -w "$LOG_DIR")'" \
       2>&1 | tee -a "$2"
     rc="${PIPESTATUS[0]}"
   fi
@@ -220,6 +221,16 @@ cmd_phone() {
   non_negative "$minutes" && [ "$minutes" -gt 0 ] || die "分钟数应为正整数，例如 bash rewards.sh phone 15"
   mkdir -p "$LOG_DIR" || die "无法创建日志目录：$LOG_DIR"
   phone_read "$minutes" "$LOG_DIR/phone-$(date +%Y%m%d-%H%M).log"
+}
+
+cmd_checkin() {
+  [ "$OS" = win ] || die "checkin 命令目前仅支持 Windows"
+  mkdir -p "$LOG_DIR" || die "无法创建日志目录：$LOG_DIR"
+  local log="$LOG_DIR/checkin-$(date +%Y%m%d-%H%M).log"
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \
+    "[Console]::OutputEncoding = [Text.Encoding]::UTF8; & '$(cygpath -w "$PHONE_SCRIPT")' -CheckInOnly -CloseEmulator -ShotDir '$(cygpath -w "$LOG_DIR")'" \
+    2>&1 | tee -a "$log"
+  return "${PIPESTATUS[0]}"
 }
 
 # ---------------- Windows ----------------
@@ -373,6 +384,7 @@ case "$cmd" in
   run) cmd_run ;;
   emulator) cmd_emulator "${@:2}" ;;
   phone) cmd_phone "${@:2}" ;;
+  checkin) cmd_checkin ;;
   install)
     parse_time "${2:-09:00}"
     case "$OS" in win) win_install ;; mac) mac_install ;; *) die "定时任务目前只支持 Windows 和 macOS；Linux 可用 cron 定时执行：bash $ROOT/rewards.sh run" ;; esac ;;
@@ -382,5 +394,5 @@ case "$cmd" in
     case "$OS" in win) win_status ;; mac) mac_status ;; *) echo "当前系统没有内置定时任务" ;; esac
     last_check ;;
   *)
-    sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
 esac

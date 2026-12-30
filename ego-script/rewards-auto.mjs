@@ -285,9 +285,9 @@ async function report() {
     (noCards ? "（没有读到任何卡片，请检查登录状态或页面是否改版）" : "") +
     (check.cardsLeft.length ? `，未完成 ${check.cardsLeft.length} 个: ${check.cardsLeft.join(" | ")}` : ""));
   for (const s of check.streaks) {
-    // App 签到需要手机，脚本做不了，不算问题
+    // App 签到不在网页上做：Windows 由随后的手机部分完成，其他系统需手动
     const manual = /應用程式|应用程序|應用|应用|簽到|签到|\bapp\b|check-?in/i.test(s.title + s.progress);
-    log(`${s.done ? "✅" : manual ? "➖" : "⚠️"} ${s.title}: ${s.progress}${!s.done && manual ? "（需手机 App，脚本不处理）" : ""}`);
+    log(`${s.done ? "✅" : manual ? "➖" : "⚠️"} ${s.title}: ${s.progress}${!s.done && manual ? "（网页做不了，由手机部分签到）" : ""}`);
   }
   for (const q of check.quests) log(`ℹ️ 任务 ${q.text}: ${q.progress}（后续步骤通常每天解锁一步）`);
   if (noCards && check.today === "?" && !check.streaks.length && !check.quests.length) {
