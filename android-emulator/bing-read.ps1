@@ -248,7 +248,10 @@ while ((Get-Date) -lt $end) {
 }
 
 Write-Host "结束，共打开 $($seen.Count) 篇。"
-$points = Get-ReadPoints (Open-Rewards)
+$page = Open-Rewards
+$points = Get-ReadPoints $page
 if ($points) { Write-Host "阅读积分: $points" }
+elseif ($page) { Write-Host '阅读积分: 已读满（积分页不再显示未完成的阅读进度）' }
+else { Write-Host '阅读积分: 没有打开积分页，未能读取' }
 if ($CloseEmulator -and $startedEmulator) { & $adb emu kill | Out-Null }
 if ($seen.Count -eq 0) { throw '一篇文章都没打开。' }
