@@ -134,7 +134,7 @@ powershell -ExecutionPolicy Bypass -File .\edge-browse\edge-browse.ps1 -Minutes 
 
 - `bash rewards.sh phone 15` 单独运行手机阅读，不受每天一次的限制。
 - `run` 和定时任务在网页任务后按 `PHONE_MINUTES` 运行手机阅读，每天成功一次后跳过。设为 `0` 可关闭。Windows 默认 15 分钟，macOS 默认关闭，已有的 Mac 定时任务不用重装。
-- 只操作安卓模拟器，不操作 USB 真机。只关闭脚本自己启动的模拟器。脚本按屏幕尺寸换算坐标，跳过本次已读文章和广告。
+- 只操作安卓模拟器，不操作 USB 真机。Windows 上做完或出错后都会关闭模拟器，包括原本就开着的；macOS 只关闭脚本自己启动的。脚本按屏幕尺寸换算坐标，跳过本次已读文章和广告。
 
 ### macOS
 

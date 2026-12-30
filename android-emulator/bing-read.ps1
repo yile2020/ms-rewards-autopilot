@@ -10,7 +10,7 @@ param(
     [switch]$CheckInOnly,  # 只签到，不读文章
     [string]$ShotDir,      # 失败时把截图存到这个目录
     [string]$Avd,         # 虚拟设备名，默认取第一个
-    [switch]$CloseEmulator # 结束后关闭模拟器（仅当它是本脚本启动的）
+    [switch]$CloseEmulator # 做完或出错后关闭模拟器（包括原本就开着的）
 )
 
 $adb = if ($env:ANDROID_HOME) { Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe' } else { 'D:\AndroidSDK\platform-tools\adb.exe' }
@@ -179,7 +179,7 @@ function Start-EmulatorIfNeeded {
         if (-not $name) { throw '没有找到任何虚拟设备，请先在 Android Studio 里创建一个。' }
         Write-Host "正在启动模拟器 $name ..."
         Start-Process $emulator -ArgumentList '-avd', $name -WindowStyle Minimized
-        $script:startedEmulator = $true
+        # 由 -CloseEmulator 决定结束后是否关闭
     }
 
     $deadline = (Get-Date).AddMinutes(4)
@@ -197,7 +197,16 @@ function Start-EmulatorIfNeeded {
     Start-Sleep 10   # 开机后桌面还要几秒才稳定
 }
 
-$startedEmulator = $false
+function Stop-Emulator {
+    if ($CloseEmulator -and $env:ANDROID_SERIAL -like 'emulator-*') {
+        & $adb emu kill 2>&1 | Out-Null
+        Write-Host '已关闭模拟器。'
+    }
+}
+# 中途出错也要关掉
+trap { Stop-Emulator; break }
+
+$env:ANDROID_SERIAL = $null
 Start-EmulatorIfNeeded
 Set-ScreenSize
 
@@ -210,8 +219,8 @@ if ($DryRun) {
 & $adb shell wm dismiss-keyguard
 $checkedIn = Invoke-CheckIn
 if ($CheckInOnly) {
-    if ($CloseEmulator -and $startedEmulator) { & $adb emu kill | Out-Null }
     if (-not $checkedIn) { throw '签到没有成功。' }
+    Stop-Emulator
     return
 }
 Open-BingHome
@@ -253,5 +262,5 @@ $points = Get-ReadPoints $page
 if ($points) { Write-Host "阅读积分: $points" }
 elseif ($page) { Write-Host '阅读积分: 已读满（积分页不再显示未完成的阅读进度）' }
 else { Write-Host '阅读积分: 没有打开积分页，未能读取' }
-if ($CloseEmulator -and $startedEmulator) { & $adb emu kill | Out-Null }
 if ($seen.Count -eq 0) { throw '一篇文章都没打开。' }
+Stop-Emulator
